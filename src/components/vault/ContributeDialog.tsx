@@ -32,6 +32,7 @@ import {
 } from "@/lib/vaultStore";
 
 import { FileDropzone } from "./FileDropzone";
+import { ScanPreview, useScannableFile } from "./ScanPreview";
 import { Field, inputClass, pillClass } from "./ui";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
@@ -67,7 +68,7 @@ export function ContributeDialog({
   const [newName, setNewName] = useState("");
   const [newCode, setNewCode] = useState("");
   const [draft, setDraft] = useState<ResourceDraft>(emptyDraft);
-  const [file, setFile] = useState<File | null>(null);
+  const upload = useScannableFile();
   const [fileKey, setFileKey] = useState(0);
   const patch = (next: Partial<ResourceDraft>) => setDraft((d) => ({ ...d, ...next }));
 
@@ -97,7 +98,10 @@ export function ContributeDialog({
 
   const submit = useMutation({
     mutationFn: async () => {
-      if (!file) throw new Error("Attach a PDF to contribute.");
+      const file = upload.uploadFile;
+      if (!file) throw new Error("Attach a PDF or a photo to contribute.");
+      if (upload.status === "scanning")
+        throw new Error("Your photo is still being scanned — one moment.");
       if (isNewSubject) {
         if (!newName.trim()) throw new Error("Enter the new subject name.");
         await submitForReview({
@@ -112,7 +116,7 @@ export function ContributeDialog({
     },
     onSuccess: () => {
       toast.success(CONTRIBUTION_RECEIVED);
-      setFile(null);
+      upload.select(null);
       setFileKey((k) => k + 1);
       setDraft(emptyDraft());
       setSubjectId("");
@@ -132,8 +136,8 @@ export function ContributeDialog({
         <DialogHeader>
           <DialogTitle>Contribute a PDF</DialogTitle>
           <DialogDescription>
-            Share notes, PYQs or a cheatsheet. No account needed — a moderator reviews every upload
-            before it goes live.
+            Share notes, PYQs or a cheatsheet as a PDF or a photo. No account needed — a moderator
+            reviews every upload before it goes live.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -323,18 +327,19 @@ export function ContributeDialog({
               />
               <span>Has Solutions / Answer Key</span>
             </label>
-            <Field label={`PDF file (max ${maxMb} MB)`}>
+            <Field label={`PDF or photo (max ${maxMb} MB)`}>
               <FileDropzone>
                 <input
                   key={fileKey}
                   type="file"
-                  accept="application/pdf,.pdf"
+                  accept="application/pdf,.pdf,image/*"
                   required
                   className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
-                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                  onChange={(e) => upload.select(e.target.files?.[0] ?? null)}
                 />
               </FileDropzone>
             </Field>
+            <ScanPreview scan={upload} />
           </section>
 
           <section className="grid gap-3 rounded-lg border border-border p-3">
@@ -389,9 +394,17 @@ export function ContributeDialog({
             </Field>
           </section>
 
-          <Button type="submit" size="lg" disabled={submit.isPending}>
+          <Button
+            type="submit"
+            size="lg"
+            disabled={submit.isPending || upload.status === "scanning"}
+          >
             <Upload />
-            {submit.isPending ? "Submitting…" : "Submit for review"}
+            {submit.isPending
+              ? "Submitting…"
+              : upload.status === "scanning"
+                ? "Scanning photo…"
+                : "Submit for review"}
           </Button>
         </form>
       </DialogContent>

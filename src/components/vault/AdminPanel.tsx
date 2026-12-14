@@ -44,6 +44,7 @@ import {
 } from "@/lib/vaultStore";
 
 import { FileDropzone } from "./FileDropzone";
+import { ScanPreview, useScannableFile } from "./ScanPreview";
 import { ResourceBadges } from "./ResourceCard";
 import { ResourceFields } from "./ResourceFields";
 import { Field, Tag, cardClass, inputClass, pillClass } from "./ui";
@@ -128,7 +129,7 @@ export function Uploader() {
   const [newCode, setNewCode] = useState("");
   const [draft, setDraft] = useState<ResourceDraft>(emptyDraft);
   const [mode, setMode] = useState<"pdf" | "text">("pdf");
-  const [file, setFile] = useState<File | null>(null);
+  const upload = useScannableFile();
   const [fileKey, setFileKey] = useState(0);
   const [markdown, setMarkdown] = useState("");
 
@@ -143,6 +144,9 @@ export function Uploader() {
   const publish = useMutation({
     mutationFn: async () => {
       if (!subjectId) throw new Error("Choose a subject.");
+      if (mode === "pdf" && upload.status === "scanning")
+        throw new Error("The photo is still being scanned — one moment.");
+      const file = upload.uploadFile;
       // A new subject fans out into one row per ticked branch; each branch gets
       // its own copy of the upload, so branches never share a subject_id.
       const ids =
@@ -170,7 +174,7 @@ export function Uploader() {
       setSubjectId(ids[0] ?? "");
       setNewName("");
       setNewCode("");
-      setFile(null);
+      upload.select(null);
       setFileKey((k) => k + 1);
       setMarkdown("");
       setDraft((d) => ({ ...d, title: "" }));
@@ -288,17 +292,20 @@ export function Uploader() {
           </Button>
         </div>
         {mode === "pdf" ? (
-          <Field label="PDF file (max 20 MB)">
-            <FileDropzone>
-              <input
-                key={fileKey}
-                type="file"
-                accept="application/pdf,.pdf"
-                className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
-            </FileDropzone>
-          </Field>
+          <>
+            <Field label="PDF or photo (max 20 MB)">
+              <FileDropzone>
+                <input
+                  key={fileKey}
+                  type="file"
+                  accept="application/pdf,.pdf,image/*"
+                  className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
+                  onChange={(e) => upload.select(e.target.files?.[0] ?? null)}
+                />
+              </FileDropzone>
+            </Field>
+            <ScanPreview scan={upload} />
+          </>
         ) : (
           <Field label="Content (Markdown)">
             <textarea
@@ -312,8 +319,16 @@ export function Uploader() {
         )}
       </div>
 
-      <Button type="submit" size="lg" disabled={publish.isPending}>
-        {publish.isPending ? "Publishing…" : "Publish now"}
+      <Button
+        type="submit"
+        size="lg"
+        disabled={publish.isPending || (mode === "pdf" && upload.status === "scanning")}
+      >
+        {publish.isPending
+          ? "Publishing…"
+          : mode === "pdf" && upload.status === "scanning"
+            ? "Scanning photo…"
+            : "Publish now"}
       </Button>
     </form>
   );
