@@ -32,8 +32,7 @@ use the editor.
 ## Project rules
 
 - All reads and writes of subjects, resources, files and settings go through `src/lib/vaultStore.ts`; routes and components never call the backend client for data directly. Why: one place holds the access and validation rules.
-- Data access runs in the browser/SSR with the publishable client and is enforced by row-level security, not by server functions. Why: students are anonymous and moderators are checked by `has_role` in policies.
 - Moderator access = `admin` row in `user_roles`, granted by a trigger when a confirmed account's email is in `moderator_allowlist`. Add moderators by inserting into that table. Why: no client-side role checks or hardcoded emails in code.
-- PDFs live in private buckets (`resources` readable by anyone, `submissions` by moderators only) and are opened through short-lived signed URLs. Why: the workspace blocks public buckets.
-- Guest submissions must insert `status = 'pending'` without `.select()`; approval copies the PDF from `submissions` to `resources`. Why: guests cannot read pending rows or the inbox bucket.
+- PDFs live in private buckets that only moderators can read or write through storage policies. The public gets single-file access from `src/lib/vaultFiles.functions.ts`: a signed download link only for an approved resource's file, and a signed upload slot (server-chosen path) for a guest submission. Never add an anon or non-moderator policy on `storage.objects`. Why: no caller may list, read or write other people's files.
+- All other data access runs with the publishable client under row-level security. Guest submissions insert `status = 'pending'` without `.select()`; approval copies the PDF from `submissions` to `resources`. Why: guests cannot read pending rows or the inbox bucket.
 - App images are CDN pointers in `src/assets/*.asset.json`; components use semantic tokens from `src/styles.css` (gold = `primary`, cyan-teal = `teal`). Why: keeps the repo light and the palette in one file.

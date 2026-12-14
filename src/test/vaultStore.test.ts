@@ -10,6 +10,7 @@ import {
   whatsappShareUrl,
   type ContributorItem,
 } from "@/lib/vaultStore";
+import { canOpenPublicly } from "@/lib/vaultFiles";
 
 const item = (name: string, type: ContributorItem["type"]): ContributorItem => ({
   id: `${name}-${type}-${Math.random()}`,
@@ -76,5 +77,18 @@ describe("explorer", () => {
 describe("sharing", () => {
   it("builds a WhatsApp link", () => {
     expect(whatsappShareUrl("C notes https://x.y/s")).toBe("https://wa.me/?text=C%20notes%20https%3A%2F%2Fx.y%2Fs");
+  });
+});
+
+describe("file access", () => {
+  const file = { status: "approved", file_bucket: "resources", file_path: "s/a.pdf" };
+  it("opens files of approved, published resources to everyone", () => {
+    expect(canOpenPublicly(file)).toBe(true);
+  });
+  it("never opens pending, rejected or inbox files to the public", () => {
+    expect(canOpenPublicly({ ...file, status: "pending" })).toBe(false);
+    expect(canOpenPublicly({ ...file, status: "rejected" })).toBe(false);
+    expect(canOpenPublicly({ ...file, file_bucket: "submissions" })).toBe(false);
+    expect(canOpenPublicly(null)).toBe(false);
   });
 });

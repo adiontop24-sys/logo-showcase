@@ -5,6 +5,9 @@ import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 
+import { canOpenPublicly } from "./vaultFiles";
+import { createSubmissionUpload, getPublishedFileUrl } from "./vaultFiles.functions";
+
 type Tables = Database["public"]["Tables"];
 export type Subject = Tables["subjects"]["Row"];
 export type Resource = Tables["resources"]["Row"];
@@ -329,12 +332,20 @@ function checkFile(file: File, maxBytes: number): void {
   if (file.size > maxBytes) throw new Error(`That PDF is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
 }
 
-/** A short-lived link to a stored PDF. Pass a file name to make the browser download it. */
+/**
+ * A short-lived link to a stored PDF. Pass a file name to make the browser download it.
+ * Published files are signed by the server; anything else is readable only by a signed-in moderator.
+ */
 export async function getFileUrl(
-  r: Pick<Resource, "file_bucket" | "file_path">,
+  r: Pick<Resource, "id" | "status" | "file_bucket" | "file_path">,
   downloadName?: string,
 ): Promise<string> {
   if (!r.file_path) throw new Error("This item has no file.");
+  if (canOpenPublicly(r)) {
+    const { url } = await getPublishedFileUrl({ data: downloadName ? { id: r.id, downloadName } : { id: r.id } });
+    if (!url) throw new Error("Could not open the file. Please try again.");
+    return url;
+  }
   const { data, error } = await supabase.storage
     .from(r.file_bucket)
     .createSignedUrl(r.file_path, 3600, downloadName ? { download: downloadName } : undefined);
@@ -388,11 +399,13 @@ export async function submitGuestResource(raw: GuestSubmission, file: File | nul
   let filePath: string | null = null;
   if (file) {
     checkFile(file, GUEST_MAX_FILE_BYTES);
-    filePath = `${crypto.randomUUID()}.pdf`;
+    const { slot } = await createSubmissionUpload();
+    if (!slot) throw new Error("Could not upload the PDF. Please try again.");
     const { error } = await supabase.storage
       .from("submissions")
-      .upload(filePath, file, { contentType: "application/pdf" });
+      .uploadToSignedUrl(slot.path, slot.token, file, { contentType: "application/pdf" });
     if (error) throw new Error("Could not upload the PDF. Please try again.");
+    filePath = slot.path;
   }
   // No .select(): guests cannot read pending rows back.
   const { error } = await supabase.from("resources").insert(buildGuestRow(input, filePath));
