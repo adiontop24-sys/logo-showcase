@@ -262,7 +262,9 @@ function CheatsheetTab({ items, subject }: TabProps) {
       {items.map((r) => (
         <article key={r.id} className={`${cardClass} grid gap-4 p-4 sm:p-6`}>
           <div className="grid gap-1.5">
-            <Tag tone="gold">Last-night revision</Tag>
+            <div>
+              <Tag tone="gold">Last-night revision</Tag>
+            </div>
             <h2 className="text-xl font-bold">{r.title}</h2>
             <ComposerCredit r={r} />
           </div>
