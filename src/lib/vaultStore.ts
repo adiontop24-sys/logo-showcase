@@ -5,6 +5,7 @@ import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 
+import { imageFileToPdf, isImageFile } from "./imagePdf";
 import { safeFileName, type PreparedFile } from "./vaultDownloads";
 
 type Tables = Database["public"]["Tables"];
@@ -413,8 +414,14 @@ function isPdf(file: File): boolean {
 }
 
 function checkFile(file: File, maxBytes: number): void {
-  if (!isPdf(file)) throw new Error("Please choose a PDF file.");
+  if (!isPdf(file)) throw new Error("Please choose a PDF file or a photo.");
   if (file.size > maxBytes) throw new Error(`That PDF is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
+}
+
+/** Photos (already scanned in the browser, or the original) are stored as a one-page PDF; PDFs pass through untouched. */
+async function asUploadPdf(file: File): Promise<File> {
+  if (isPdf(file) || !isImageFile(file)) return file;
+  return imageFileToPdf(file);
 }
 
 type FileRef = Pick<Resource, "external_url" | "file_bucket" | "file_path">;
@@ -533,19 +540,20 @@ export async function publishResource(input: {
   const markdown = input.markdown.trim();
   if (!input.file && !markdown) throw new Error("Attach a PDF or write the content.");
   let filePath: string | null = null;
-  if (input.file) {
-    checkFile(input.file, MODERATOR_MAX_FILE_BYTES);
+  const file = input.file ? await asUploadPdf(input.file) : null;
+  if (file) {
+    checkFile(file, MODERATOR_MAX_FILE_BYTES);
     filePath = `${input.subjectId}/${crypto.randomUUID()}.pdf`;
     const { error } = await supabase.storage
       .from("resources")
-      .upload(filePath, input.file, { contentType: "application/pdf" });
+      .upload(filePath, file, { contentType: "application/pdf" });
     if (error) throw new Error("Could not upload the PDF. Please try again.");
   }
   const { error } = await supabase.from("resources").insert({
     ...fields,
-    file_size_bytes: input.file?.size ?? fields.file_size_bytes,
+    file_size_bytes: file?.size ?? fields.file_size_bytes,
     subject_id: input.subjectId,
-    content_md: input.file ? null : markdown,
+    content_md: file ? null : markdown,
     file_bucket: "resources",
     file_path: filePath,
     status: "approved",
@@ -616,19 +624,20 @@ export async function submitForReview(input: {
   const fields = toResourceFields(input.draft);
   if (!input.draft.title.trim()) throw new Error("Give your upload a title.");
   if (!fields.composer_name) throw new Error("Add your name so we can credit you.");
-  checkFile(input.file, SUBMISSION_MAX_FILE_BYTES);
+  const file = await asUploadPdf(input.file);
+  checkFile(file, SUBMISSION_MAX_FILE_BYTES);
   // A proposed subject is created first, so the upload can point at its new id.
   const subjectId = input.newSubject ? await proposeSubject(input.newSubject) : (input.subjectId ?? "").trim();
   if (!subjectId) throw new Error("Choose a subject.");
   const filePath = `${subjectId}/${crypto.randomUUID()}.pdf`;
   const { error: uploadError } = await supabase.storage
     .from(SUBMISSION_BUCKET)
-    .upload(filePath, input.file, { contentType: "application/pdf" });
+    .upload(filePath, file, { contentType: "application/pdf" });
   if (uploadError) throw new Error("Could not upload the PDF. Please try again.");
   // No .select(): guests are not allowed to read pending rows back.
   const { error } = await supabase.from("resources").insert({
     ...fields,
-    file_size_bytes: input.file.size,
+    file_size_bytes: file.size,
     subject_id: subjectId,
     content_md: null,
     file_bucket: SUBMISSION_BUCKET,

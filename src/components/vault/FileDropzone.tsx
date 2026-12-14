@@ -146,12 +146,12 @@ export function FileDropzone({ children, className }: { children: ReactNode; cla
     >
       {children}
       <span className="text-xs text-muted-foreground/80">
-        or drag &amp; drop, or paste (Ctrl/⌘+V) a PDF here
+        or drag &amp; drop, or paste (Ctrl/⌘+V) a PDF or photo here
       </span>
       {dragging && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-md bg-background/85 text-sm font-medium text-primary">
           <Upload className="size-4" />
-          Drop PDF here
+          Drop file here
         </div>
       )}
     </div>
