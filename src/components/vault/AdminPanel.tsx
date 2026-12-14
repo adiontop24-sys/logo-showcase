@@ -4,7 +4,13 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import {
   BRANCHES,
@@ -37,6 +43,7 @@ import {
   type Subject,
 } from "@/lib/vaultStore";
 
+import { FileDropzone } from "./FileDropzone";
 import { ResourceBadges } from "./ResourceCard";
 import { ResourceFields } from "./ResourceFields";
 import { Field, Tag, cardClass, inputClass, pillClass } from "./ui";
@@ -64,7 +71,9 @@ export function AdsControl() {
     onSuccess: (_data, enabled) => {
       refresh();
       toast.success(
-        enabled ? "Ads are live — all 5 Adsterra units are active." : "Ads stopped — the site is 100% ad-free.",
+        enabled
+          ? "Ads are live — all 5 Adsterra units are active."
+          : "Ads stopped — the site is 100% ad-free.",
       );
     },
     onError: (e) => toast.error(errText(e)),
@@ -76,7 +85,9 @@ export function AdsControl() {
       className={`${cardClass} grid gap-3 border-primary/40 bg-gradient-to-br from-primary/10 to-transparent p-4`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-lg font-extrabold text-primary">Monetization &amp; Ads Control</h2>
+        <h2 className="font-display text-lg font-extrabold text-primary">
+          Monetization &amp; Ads Control
+        </h2>
         <span
           role="status"
           className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${
@@ -90,7 +101,8 @@ export function AdsControl() {
         <span>
           <span className="block font-semibold">{ads ? "Stop All Ads" : "Enable All Ads"}</span>
           <span className="block text-xs text-muted-foreground">
-            Master switch for all 5 Adsterra units — banners, native, social bar and the sponsor link. Off by default.
+            Master switch for all 5 Adsterra units — banners, native, social bar and the sponsor
+            link. Off by default.
           </span>
         </span>
         <Switch
@@ -120,7 +132,9 @@ export function Uploader() {
   const [fileKey, setFileKey] = useState(0);
   const [markdown, setMarkdown] = useState("");
 
-  const options = subjects.filter((s) => s.year === year && s.branches.some((b) => branches.includes(b)));
+  const options = subjects.filter(
+    (s) => s.year === year && s.branches.some((b) => branches.includes(b)),
+  );
   const toggleBranch = (key: string, on: boolean) => {
     setBranches((list) => (on ? [...list, key] : list.filter((b) => b !== key)));
     setSubjectId("");
@@ -133,7 +147,9 @@ export function Uploader() {
       // its own copy of the upload, so branches never share a subject_id.
       const ids =
         subjectId === NEW_SUBJECT
-          ? (await createSubjects({ name: newName, code: newCode, branches, year })).map((s) => s.id)
+          ? (await createSubjects({ name: newName, code: newCode, branches, year })).map(
+              (s) => s.id,
+            )
           : [subjectId];
       for (const id of ids) {
         await publishResource({
@@ -146,7 +162,11 @@ export function Uploader() {
       return ids;
     },
     onSuccess: async (ids) => {
-      toast.success(ids.length > 1 ? `Published to ${ids.length} branches. It's live now.` : "Published. It's live now.");
+      toast.success(
+        ids.length > 1
+          ? `Published to ${ids.length} branches. It's live now.`
+          : "Published. It's live now.",
+      );
       setSubjectId(ids[0] ?? "");
       setNewName("");
       setNewCode("");
@@ -168,7 +188,9 @@ export function Uploader() {
       }}
     >
       <fieldset className="grid gap-2">
-        <legend className="mb-1.5 text-sm text-muted-foreground">Branches (tick every branch that shares this subject)</legend>
+        <legend className="mb-1.5 text-sm text-muted-foreground">
+          Branches (tick every branch that shares this subject)
+        </legend>
         <div className="flex flex-wrap gap-2">
           {BRANCHES.map((b) => {
             const on = branches.includes(b.key);
@@ -207,7 +229,11 @@ export function Uploader() {
           </select>
         </Field>
         <Field label="Subject (required)">
-          <select className={inputClass} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+          <select
+            className={inputClass}
+            value={subjectId}
+            onChange={(e) => setSubjectId(e.target.value)}
+          >
             <option value="">Choose…</option>
             {options.map((s) => (
               <option key={s.id} value={s.id}>
@@ -222,10 +248,20 @@ export function Uploader() {
       {subjectId === NEW_SUBJECT && (
         <div className="grid gap-3 rounded-lg border border-dashed border-border p-3 sm:grid-cols-[2fr_1fr]">
           <Field label="New subject name">
-            <input className={inputClass} value={newName} maxLength={120} onChange={(e) => setNewName(e.target.value)} />
+            <input
+              className={inputClass}
+              value={newName}
+              maxLength={120}
+              onChange={(e) => setNewName(e.target.value)}
+            />
           </Field>
           <Field label="Subject code">
-            <input className={inputClass} value={newCode} maxLength={30} onChange={(e) => setNewCode(e.target.value)} />
+            <input
+              className={inputClass}
+              value={newCode}
+              maxLength={30}
+              onChange={(e) => setNewCode(e.target.value)}
+            />
           </Field>
         </div>
       )}
@@ -234,22 +270,34 @@ export function Uploader() {
 
       <div className="grid gap-3">
         <div className="flex gap-2">
-          <Button type="button" size="sm" variant={mode === "pdf" ? "default" : "outline"} onClick={() => setMode("pdf")}>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "pdf" ? "default" : "outline"}
+            onClick={() => setMode("pdf")}
+          >
             Upload PDF
           </Button>
-          <Button type="button" size="sm" variant={mode === "text" ? "default" : "outline"} onClick={() => setMode("text")}>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "text" ? "default" : "outline"}
+            onClick={() => setMode("text")}
+          >
             Write content
           </Button>
         </div>
         {mode === "pdf" ? (
           <Field label="PDF file (max 20 MB)">
-            <input
-              key={fileKey}
-              type="file"
-              accept="application/pdf,.pdf"
-              className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
+            <FileDropzone>
+              <input
+                key={fileKey}
+                type="file"
+                accept="application/pdf,.pdf"
+                className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
+            </FileDropzone>
           </Field>
         ) : (
           <Field label="Content (Markdown)">
@@ -292,7 +340,9 @@ function EditDialog({ resource, onClose }: { resource: ModeratorResource; onClos
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Edit details</DialogTitle>
-          <DialogDescription>Fix the subject, type and credit before or after publishing.</DialogDescription>
+          <DialogDescription>
+            Fix the subject, type and credit before or after publishing.
+          </DialogDescription>
         </DialogHeader>
         <form
           className="grid gap-3"
@@ -302,7 +352,11 @@ function EditDialog({ resource, onClose }: { resource: ModeratorResource; onClos
           }}
         >
           <Field label="Subject">
-            <select className={inputClass} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+            <select
+              className={inputClass}
+              value={subjectId}
+              onChange={(e) => setSubjectId(e.target.value)}
+            >
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
                   {subjectLine(s)}
@@ -310,7 +364,10 @@ function EditDialog({ resource, onClose }: { resource: ModeratorResource; onClos
               ))}
             </select>
           </Field>
-          <ResourceFields draft={draft} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} />
+          <ResourceFields
+            draft={draft}
+            onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+          />
           <Button type="submit" disabled={save.isPending}>
             {save.isPending ? "Saving…" : "Save changes"}
           </Button>
@@ -384,7 +441,9 @@ function ResourceRow({ r }: { r: ModeratorResource }) {
           size="sm"
           variant="destructive"
           disabled={busy}
-          onClick={() => window.confirm(`Delete "${r.title}"? This cannot be undone.`) && remove.mutate()}
+          onClick={() =>
+            window.confirm(`Delete "${r.title}"? This cannot be undone.`) && remove.mutate()
+          }
         >
           <Trash2 />
           Delete
@@ -415,11 +474,16 @@ export function Manage() {
         <h2 className="text-lg font-bold">Subjects</h2>
         <ul className="grid gap-2">
           {subjects.map((s) => (
-            <li key={s.id} className={`${cardClass} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-3`}>
+            <li
+              key={s.id}
+              className={`${cardClass} grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-3`}
+            >
               <div className="min-w-0">
                 <p className="truncate font-semibold">{s.name}</p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {[s.code, branchesLabel(s.branches), yearLabel(s.year)].filter(Boolean).join(" · ")}
+                  {[s.code, branchesLabel(s.branches), yearLabel(s.year)]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
@@ -428,7 +492,9 @@ export function Manage() {
                   <Switch
                     checked={s.upcoming_exam}
                     aria-label={`Upcoming exam for ${s.name}`}
-                    onCheckedChange={(v) => act.mutate(() => updateSubject(s.id, { upcoming_exam: v }))}
+                    onCheckedChange={(v) =>
+                      act.mutate(() => updateSubject(s.id, { upcoming_exam: v }))
+                    }
                   />
                 </label>
                 <Button
@@ -437,8 +503,9 @@ export function Manage() {
                   aria-label={`Delete ${s.name}`}
                   className="text-destructive"
                   onClick={() =>
-                    window.confirm(`Delete ${s.name} and everything in it? This cannot be undone.`) &&
-                    act.mutate(() => deleteSubject(s.id))
+                    window.confirm(
+                      `Delete ${s.name} and everything in it? This cannot be undone.`,
+                    ) && act.mutate(() => deleteSubject(s.id))
                   }
                 >
                   <Trash2 />
@@ -453,7 +520,11 @@ export function Manage() {
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-end">
           <h2 className="text-lg font-bold">Published content ({shown.length})</h2>
           <Field label="Filter by subject">
-            <select className={inputClass} value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <select
+              className={inputClass}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
               <option value="">All subjects</option>
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -515,8 +586,12 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
           By <span className="text-teal">{r.composer_name}</span>
           {contributor && ` · ${contributor}`}
         </p>
-        {r.composer_social && <p className="truncate text-xs text-muted-foreground">{r.composer_social}</p>}
-        <p className="text-xs text-muted-foreground">File size: {formatFileSize(r.file_size_bytes) ?? "—"}</p>
+        {r.composer_social && (
+          <p className="truncate text-xs text-muted-foreground">{r.composer_social}</p>
+        )}
+        <p className="text-xs text-muted-foreground">
+          File size: {formatFileSize(r.file_size_bytes) ?? "—"}
+        </p>
       </div>
       <div className="flex flex-wrap gap-2">
         {r.file_path && (
@@ -533,7 +608,10 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
           size="sm"
           variant="destructive"
           disabled={reject.isPending}
-          onClick={() => window.confirm(`Reject "${r.title}"? The uploaded file will be removed.`) && reject.mutate()}
+          onClick={() =>
+            window.confirm(`Reject "${r.title}"? The uploaded file will be removed.`) &&
+            reject.mutate()
+          }
         >
           <X />
           Reject
@@ -574,7 +652,11 @@ function ApproveDialog({ resource, onClose }: { resource: PendingResource; onClo
           }}
         >
           <Field label="Subject">
-            <select className={inputClass} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+            <select
+              className={inputClass}
+              value={subjectId}
+              onChange={(e) => setSubjectId(e.target.value)}
+            >
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
                   {subjectLine(s)}
@@ -582,7 +664,10 @@ function ApproveDialog({ resource, onClose }: { resource: PendingResource; onClo
               ))}
             </select>
           </Field>
-          <ResourceFields draft={draft} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} />
+          <ResourceFields
+            draft={draft}
+            onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+          />
           <Button type="submit" disabled={approve.isPending}>
             {approve.isPending ? "Publishing…" : "Approve & Publish"}
           </Button>

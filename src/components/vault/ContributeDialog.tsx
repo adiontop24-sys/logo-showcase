@@ -5,7 +5,13 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   BRANCHES,
   CONTRIBUTION_RECEIVED,
@@ -25,6 +31,7 @@ import {
   type ResourceType,
 } from "@/lib/vaultStore";
 
+import { FileDropzone } from "./FileDropzone";
 import { Field, inputClass, pillClass } from "./ui";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
@@ -47,8 +54,11 @@ export function ContributeDialog({
 }) {
   const { data: subjects = [] } = useQuery(allSubjectsQuery());
   // Pre-fill from the branch/year in the URL (set by the homepage explorer).
-  const search = useRouterState({ select: (s) => s.location.search as { branch?: string; year?: number } });
-  const presetBranch = defaultBranch ?? (typeof search.branch === "string" ? search.branch : DEFAULT_BRANCH);
+  const search = useRouterState({
+    select: (s) => s.location.search as { branch?: string; year?: number },
+  });
+  const presetBranch =
+    defaultBranch ?? (typeof search.branch === "string" ? search.branch : DEFAULT_BRANCH);
   const presetYear = defaultYear ?? (typeof search.year === "number" ? search.year : DEFAULT_YEAR);
 
   const [branch, setBranch] = useState(presetBranch);
@@ -81,14 +91,20 @@ export function ContributeDialog({
   }, [open, defaultSubjectId, subjects]);
 
   // Only approved subjects for the chosen course — a short, uncluttered list.
-  const options = subjects.filter((s) => s.status === "approved" && s.year === year && s.branches.includes(branch));
+  const options = subjects.filter(
+    (s) => s.status === "approved" && s.year === year && s.branches.includes(branch),
+  );
 
   const submit = useMutation({
     mutationFn: async () => {
       if (!file) throw new Error("Attach a PDF to contribute.");
       if (isNewSubject) {
         if (!newName.trim()) throw new Error("Enter the new subject name.");
-        await submitForReview({ newSubject: { name: newName, code: newCode, branch, year }, draft, file });
+        await submitForReview({
+          newSubject: { name: newName, code: newCode, branch, year },
+          draft,
+          file,
+        });
       } else {
         if (!subjectId) throw new Error("Choose a subject.");
         await submitForReview({ subjectId, draft, file });
@@ -116,7 +132,8 @@ export function ContributeDialog({
         <DialogHeader>
           <DialogTitle>Contribute a PDF</DialogTitle>
           <DialogDescription>
-            Share notes, PYQs or a cheatsheet. No account needed — a moderator reviews every upload before it goes live.
+            Share notes, PYQs or a cheatsheet. No account needed — a moderator reviews every upload
+            before it goes live.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -163,7 +180,12 @@ export function ContributeDialog({
               </Field>
             </div>
             <Field label="Subject (required)">
-              <select className={inputClass} value={subjectId} onChange={(e) => setSubjectId(e.target.value)} required>
+              <select
+                className={inputClass}
+                value={subjectId}
+                onChange={(e) => setSubjectId(e.target.value)}
+                required
+              >
                 <option value="">Choose a subject…</option>
                 {options.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -176,7 +198,8 @@ export function ContributeDialog({
             </Field>
             {options.length === 0 && !isNewSubject && (
               <p className="text-xs text-muted-foreground">
-                No approved subjects for this branch and year yet — pick “+ Add a new subject…” to propose one.
+                No approved subjects for this branch and year yet — pick “+ Add a new subject…” to
+                propose one.
               </p>
             )}
             {isNewSubject && (
@@ -221,7 +244,9 @@ export function ContributeDialog({
                     size="sm"
                     variant={draft.type === t.key ? "default" : "outline"}
                     aria-pressed={draft.type === t.key}
-                    onClick={() => patch({ type: t.key as ResourceType, is_solved: t.key === "assignment" })}
+                    onClick={() =>
+                      patch({ type: t.key as ResourceType, is_solved: t.key === "assignment" })
+                    }
                   >
                     {t.label}
                   </Button>
@@ -240,7 +265,11 @@ export function ContributeDialog({
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Unit / Module">
-                <select className={inputClass} value={draft.unit} onChange={(e) => patch({ unit: e.target.value })}>
+                <select
+                  className={inputClass}
+                  value={draft.unit}
+                  onChange={(e) => patch({ unit: e.target.value })}
+                >
                   {UNIT_PRESETS.map((unit) => (
                     <option key={unit} value={unit}>
                       {unit}
@@ -276,7 +305,9 @@ export function ContributeDialog({
                     type="button"
                     className={pillClass(draft.exam_type === examType)}
                     aria-pressed={draft.exam_type === examType}
-                    onClick={() => patch({ exam_type: draft.exam_type === examType ? "" : examType })}
+                    onClick={() =>
+                      patch({ exam_type: draft.exam_type === examType ? "" : examType })
+                    }
                   >
                     {examType}
                   </button>
@@ -293,14 +324,16 @@ export function ContributeDialog({
               <span>Has Solutions / Answer Key</span>
             </label>
             <Field label={`PDF file (max ${maxMb} MB)`}>
-              <input
-                key={fileKey}
-                type="file"
-                accept="application/pdf,.pdf"
-                required
-                className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
+              <FileDropzone>
+                <input
+                  key={fileKey}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  required
+                  className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
+                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                />
+              </FileDropzone>
             </Field>
           </section>
 
