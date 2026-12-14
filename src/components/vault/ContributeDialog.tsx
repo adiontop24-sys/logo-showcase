@@ -25,14 +25,14 @@ import {
   YEARS,
   allSubjectsQuery,
   emptyDraft,
-  fileUploadError,
   subjectLabel,
   submitForReview,
   type ResourceDraft,
   type ResourceType,
 } from "@/lib/vaultStore";
+import { imagesToPdf } from "@/lib/imagesToPdf";
 
-import { FileDropzone } from "./FileDropzone";
+import { FileDropzone, emptySelection, type UploadSelection } from "./FileDropzone";
 import { Field, inputClass, pillClass } from "./ui";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
@@ -69,20 +69,9 @@ export function ContributeDialog({
   const [newName, setNewName] = useState("");
   const [newCode, setNewCode] = useState("");
   const [draft, setDraft] = useState<ResourceDraft>(emptyDraft);
-  const [file, setFile] = useState<File | null>(null);
-  const [fileKey, setFileKey] = useState(0);
+  const [selection, setSelection] = useState<UploadSelection>(emptySelection);
+  const [stage, setStage] = useState("");
   const patch = (next: Partial<ResourceDraft>) => setDraft((d) => ({ ...d, ...next }));
-
-  // One gate for every path a file can arrive by: picked, dropped or pasted.
-  const handleIncomingFile = (next: File | null | undefined) => {
-    if (!next) return;
-    const problem = fileUploadError(next, SUBMISSION_MAX_FILE_BYTES);
-    if (problem) {
-      toast.error(problem);
-      return;
-    }
-    setFile(next);
-  };
 
   const isNewSubject = subjectId === NEW_SUBJECT;
   /** Every other branch, for the "also applies to" pills (the primary is excluded). */
@@ -115,11 +104,18 @@ export function ContributeDialog({
 
   const submit = useMutation({
     mutationFn: async () => {
-      if (!file) throw new Error("Attach a file to contribute.");
+      const images = selection.images.map((item) => item.file);
+      let source = selection.pdf;
+      if (images.length > 0) {
+        setStage(`Compiling ${images.length} page${images.length === 1 ? "" : "s"} into PDF…`);
+        source = await imagesToPdf(images, draft.title);
+      }
+      if (!source) throw new Error("Attach a PDF or add at least one page photo.");
       const chosen = isNewSubject ? undefined : subjects.find((s) => s.id === subjectId);
       const name = isNewSubject ? newName : (chosen?.name ?? "");
       const code = isNewSubject ? newCode : (chosen?.code ?? "");
       if (!name.trim()) throw new Error(isNewSubject ? "Enter the new subject name." : "Choose a subject.");
+      setStage("Submitting for review…");
       await submitForReview({
         ...(chosen ? { subjectId: chosen.id } : {}),
         subjectName: name,
@@ -127,13 +123,13 @@ export function ContributeDialog({
         branches: [branch, ...extraBranches],
         year,
         draft,
-        file,
+        file: source,
       });
     },
     onSuccess: () => {
       toast.success(CONTRIBUTION_RECEIVED);
-      setFile(null);
-      setFileKey((k) => k + 1);
+      setSelection(emptySelection());
+      setStage("");
       setDraft(emptyDraft());
       setSubjectId("");
       setExtraBranches([]);
@@ -141,7 +137,10 @@ export function ContributeDialog({
       setNewCode("");
       onOpenChange(false);
     },
-    onError: (e) => toast.error(errText(e)),
+    onError: (e) => {
+      setStage("");
+      toast.error(errText(e));
+    },
   });
 
   const isPyq = draft.type === "pyq";
@@ -379,17 +378,14 @@ export function ContributeDialog({
               />
               <span>Has Solutions / Answer Key</span>
             </label>
-            <Field label={`File (PDF or Image: PNG/JPG) (max ${maxMb} MB)`}>
-              <FileDropzone onFile={handleIncomingFile} enabled={open} disabled={submit.isPending}>
-                <input
-                  key={fileKey}
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                  required
-                  className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
-                  onChange={(e) => handleIncomingFile(e.target.files?.[0])}
-                />
-              </FileDropzone>
+            <Field label={`File (PDF or Page Photos: PNG/JPG) (max ${maxMb} MB)`}>
+              <FileDropzone
+                value={selection}
+                onChange={setSelection}
+                maxBytes={SUBMISSION_MAX_FILE_BYTES}
+                enabled={open}
+                disabled={submit.isPending}
+              />
             </Field>
           </section>
 
@@ -447,7 +443,7 @@ export function ContributeDialog({
 
           <Button type="submit" size="lg" disabled={submit.isPending}>
             <Upload />
-            {submit.isPending ? "Submitting…" : "Submit for review"}
+            {submit.isPending ? stage || "Submitting…" : "Submit for review"}
           </Button>
         </form>
       </DialogContent>

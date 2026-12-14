@@ -26,7 +26,6 @@ import {
   deleteSubject,
   draftFromResource,
   emptyDraft,
-  fileUploadError,
   formatFileSize,
   getFileUrl,
   groupPendingRows,
@@ -49,7 +48,8 @@ import {
   type Subject,
 } from "@/lib/vaultStore";
 
-import { FileDropzone } from "./FileDropzone";
+import { FileDropzone, emptySelection, type UploadSelection } from "./FileDropzone";
+import { imagesToPdf } from "@/lib/imagesToPdf";
 import { ResourceBadges } from "./ResourceCard";
 import { ResourceFields } from "./ResourceFields";
 import { FilePreview } from "./FilePreview";
@@ -135,8 +135,8 @@ export function Uploader() {
   const [newCode, setNewCode] = useState("");
   const [draft, setDraft] = useState<ResourceDraft>(emptyDraft);
   const [mode, setMode] = useState<"pdf" | "text">("pdf");
-  const [file, setFile] = useState<File | null>(null);
-  const [fileKey, setFileKey] = useState(0);
+  const [selection, setSelection] = useState<UploadSelection>(emptySelection);
+  const [stage, setStage] = useState("");
   const [markdown, setMarkdown] = useState("");
 
   const options = subjects.filter(
@@ -147,20 +147,19 @@ export function Uploader() {
     setSubjectId("");
   };
 
-  // One gate for every path a file can arrive by: picked, dropped or pasted.
-  const handleIncomingFile = (next: File | null | undefined) => {
-    if (!next) return;
-    const problem = fileUploadError(next, MODERATOR_MAX_FILE_BYTES);
-    if (problem) {
-      toast.error(problem);
-      return;
-    }
-    setFile(next);
-  };
-
   const publish = useMutation({
     mutationFn: async () => {
       if (!subjectId) throw new Error("Choose a subject.");
+      let file: File | null = null;
+      if (mode === "pdf") {
+        const images = selection.images.map((item) => item.file);
+        if (images.length > 0) {
+          setStage(`Compiling ${images.length} page${images.length === 1 ? "" : "s"} into PDF…`);
+          file = await imagesToPdf(images, draft.title);
+        } else {
+          file = selection.pdf;
+        }
+      }
       // A new subject fans out into one row per ticked branch; the file itself
       // is stored once and shared, so branches never duplicate the upload.
       const ids =
@@ -169,10 +168,11 @@ export function Uploader() {
               (s) => s.id,
             )
           : [subjectId];
+      setStage("Publishing…");
       await publishResource({
         subjectIds: ids,
         draft,
-        file: mode === "pdf" ? file : null,
+        file,
         markdown: mode === "text" ? markdown : "",
       });
       return ids;
@@ -186,13 +186,16 @@ export function Uploader() {
       setSubjectId(ids[0] ?? "");
       setNewName("");
       setNewCode("");
-      setFile(null);
-      setFileKey((k) => k + 1);
+      setSelection(emptySelection());
+      setStage("");
       setMarkdown("");
       setDraft((d) => ({ ...d, title: "" }));
       await refresh();
     },
-    onError: (e) => toast.error(errText(e)),
+    onError: (e) => {
+      setStage("");
+      toast.error(errText(e));
+    },
   });
 
   return (
@@ -299,16 +302,13 @@ export function Uploader() {
           </Button>
         </div>
         {mode === "pdf" ? (
-          <Field label="File (PDF or Image: PNG/JPG) (max 20 MB)">
-            <FileDropzone onFile={handleIncomingFile} disabled={publish.isPending}>
-              <input
-                key={fileKey}
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
-                onChange={(e) => handleIncomingFile(e.target.files?.[0])}
-              />
-            </FileDropzone>
+          <Field label="File (PDF or Page Photos: PNG/JPG) (max 20 MB)">
+            <FileDropzone
+              value={selection}
+              onChange={setSelection}
+              maxBytes={MODERATOR_MAX_FILE_BYTES}
+              disabled={publish.isPending}
+            />
           </Field>
         ) : (
           <Field label="Content (Markdown)">
@@ -324,7 +324,7 @@ export function Uploader() {
       </div>
 
       <Button type="submit" size="lg" disabled={publish.isPending}>
-        {publish.isPending ? "Publishing…" : "Publish now"}
+        {publish.isPending ? stage || "Publishing…" : "Publish now"}
       </Button>
     </form>
   );
