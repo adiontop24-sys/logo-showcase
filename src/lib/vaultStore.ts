@@ -443,9 +443,16 @@ function isAllowedFile(file: File): boolean {
   return ALLOWED_FILE_MIME.includes(file.type) || /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
 }
 
+/** Why a picked, dropped or pasted file can't be used, or null when it's fine. */
+export function fileUploadError(file: File, maxBytes: number): string | null {
+  if (!isAllowedFile(file)) return "Please choose a PDF or an image (PNG, JPG or WEBP).";
+  if (file.size > maxBytes) return `That file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`;
+  return null;
+}
+
 function checkFile(file: File, maxBytes: number): void {
-  if (!isAllowedFile(file)) throw new Error("Please choose a PDF or an image (PNG, JPG or WEBP).");
-  if (file.size > maxBytes) throw new Error(`That file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
+  const problem = fileUploadError(file, maxBytes);
+  if (problem) throw new Error(problem);
 }
 
 type FileRef = Pick<Resource, "external_url" | "file_bucket" | "file_path">;

@@ -25,6 +25,7 @@ import {
   YEARS,
   allSubjectsQuery,
   emptyDraft,
+  fileUploadError,
   subjectLabel,
   submitForReview,
   type ResourceDraft,
@@ -71,6 +72,17 @@ export function ContributeDialog({
   const [file, setFile] = useState<File | null>(null);
   const [fileKey, setFileKey] = useState(0);
   const patch = (next: Partial<ResourceDraft>) => setDraft((d) => ({ ...d, ...next }));
+
+  // One gate for every path a file can arrive by: picked, dropped or pasted.
+  const handleIncomingFile = (next: File | null | undefined) => {
+    if (!next) return;
+    const problem = fileUploadError(next, SUBMISSION_MAX_FILE_BYTES);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    setFile(next);
+  };
 
   const isNewSubject = subjectId === NEW_SUBJECT;
   /** Every other branch, for the "also applies to" pills (the primary is excluded). */
@@ -368,14 +380,16 @@ export function ContributeDialog({
               <span>Has Solutions / Answer Key</span>
             </label>
             <Field label={`File (PDF or Image: PNG/JPG) (max ${maxMb} MB)`}>
-              <input
-                key={fileKey}
-                type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                required
-                className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
+              <FileDropzone onFile={handleIncomingFile} enabled={open} disabled={submit.isPending}>
+                <input
+                  key={fileKey}
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                  required
+                  className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
+                  onChange={(e) => handleIncomingFile(e.target.files?.[0])}
+                />
+              </FileDropzone>
             </Field>
           </section>
 

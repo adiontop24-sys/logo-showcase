@@ -14,6 +14,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import {
   BRANCHES,
+  MODERATOR_MAX_FILE_BYTES,
   YEARS,
   adsQuery,
   allSubjectsQuery,
@@ -25,6 +26,7 @@ import {
   deleteSubject,
   draftFromResource,
   emptyDraft,
+  fileUploadError,
   formatFileSize,
   getFileUrl,
   groupPendingRows,
@@ -143,6 +145,17 @@ export function Uploader() {
   const toggleBranch = (key: string, on: boolean) => {
     setBranches((list) => (on ? [...list, key] : list.filter((b) => b !== key)));
     setSubjectId("");
+  };
+
+  // One gate for every path a file can arrive by: picked, dropped or pasted.
+  const handleIncomingFile = (next: File | null | undefined) => {
+    if (!next) return;
+    const problem = fileUploadError(next, MODERATOR_MAX_FILE_BYTES);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    setFile(next);
   };
 
   const publish = useMutation({
@@ -287,13 +300,15 @@ export function Uploader() {
         </div>
         {mode === "pdf" ? (
           <Field label="File (PDF or Image: PNG/JPG) (max 20 MB)">
-            <input
-              key={fileKey}
-              type="file"
-              accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-              className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
+            <FileDropzone onFile={handleIncomingFile} disabled={publish.isPending}>
+              <input
+                key={fileKey}
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
+                onChange={(e) => handleIncomingFile(e.target.files?.[0])}
+              />
+            </FileDropzone>
           </Field>
         ) : (
           <Field label="Content (Markdown)">

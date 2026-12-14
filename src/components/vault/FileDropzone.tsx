@@ -1,11 +1,25 @@
 import { Upload } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
 const ZONE_ATTR = "data-file-dropzone";
+/** Active drag-over highlight. */
+const DRAG_CLASS = "border-amber-400 bg-amber-500/10";
 
 const hasFiles = (dt: DataTransfer | null) => !!dt && Array.from(dt.types).includes("Files");
+
+/** The first file in a paste: a copied file, else a clipboard item such as a screenshot. */
+function fileFromClipboard(data: DataTransfer | null): File | null {
+  const copied = data?.files?.[0];
+  if (copied) return copied;
+  for (const item of Array.from(data?.items ?? [])) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) return file;
+  }
+  return null;
+}
 
 /** True while the user is typing somewhere a paste should go into the text, not the upload. */
 function isTypingTarget(el: Element | null) {
@@ -27,61 +41,81 @@ function isTypingTarget(el: Element | null) {
   return (el as HTMLElement).isContentEditable === true;
 }
 
-/** Files from a paste: copied files first, then clipboard items such as screenshots. */
-function filesFromClipboard(data: DataTransfer | null): File[] {
-  if (!data) return [];
-  if (data.files && data.files.length > 0) return Array.from(data.files);
-  return Array.from(data.items ?? [])
-    .filter((item) => item.kind === "file")
-    .map((item) => item.getAsFile())
-    .filter((f): f is File => !!f);
-}
+export type FileDropzoneProps = {
+  /**
+   * The unified sink: a picked, dropped or pasted file arrives here. Validate and
+   * keep it in the caller's state so every path behaves exactly the same.
+   */
+  onFile: (file: File) => void;
+  /** Arm the window paste listener only while true (e.g. the dialog is open). */
+  enabled?: boolean;
+  /** Blocks drops and pastes, e.g. while an upload is in flight. */
+  disabled?: boolean;
+  /** Idle hint shown under the picker. */
+  hint?: ReactNode;
+  children: ReactNode;
+  className?: string;
+};
 
 /**
- * Adds drag & drop and paste (Ctrl/Cmd+V) to the file input passed as children.
- * A dropped or pasted file is placed on that input and a normal `change` event is
- * fired, so it runs through the input's own `onChange` handler, `required` check
- * and validation exactly like a file picked with the browse button.
+ * A dropzone box around a file picker. Dropped or pasted files are mirrored onto
+ * the child `input[type="file"]` (so its label and `required` check stay correct)
+ * and then handed to `onFile`, the same handler the picker's `onChange` calls —
+ * so PDFs and images behave identically whether they're picked, dropped or pasted.
  */
-export function FileDropzone({ children, className }: { children: ReactNode; className?: string }) {
+export function FileDropzone({
+  onFile,
+  enabled = true,
+  disabled = false,
+  hint = "Drag & drop PDF/Image here, paste with Ctrl+V, or click to browse",
+  children,
+  className,
+}: FileDropzoneProps) {
   const zoneRef = useRef<HTMLDivElement>(null);
   const depth = useRef(0);
   const [dragging, setDragging] = useState(false);
 
-  const deliver = (files: File[]) => {
-    const input = zoneRef.current?.querySelector<HTMLInputElement>('input[type="file"]');
-    const [first] = files;
-    if (!input || !first || input.disabled) return false;
-    try {
-      const dt = new DataTransfer();
-      dt.items.add(first);
-      input.files = dt.files;
-    } catch {
-      return false;
-    }
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  };
+  // Always call the latest handler without re-subscribing the paste listener.
+  const latest = useRef({ onFile, disabled });
+  useEffect(() => {
+    latest.current = { onFile, disabled };
+  });
 
-  // Paste anywhere on the page while this upload area is showing — unless the
+  const deliver = useCallback((file: File | null | undefined) => {
+    if (!file || latest.current.disabled) return;
+    // Mirror onto the child picker so its filename label and `required` update.
+    const input = zoneRef.current?.querySelector<HTMLInputElement>('input[type="file"]');
+    if (input && !input.disabled) {
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        input.files = dt.files;
+      } catch {
+        /* the file still reaches onFile */
+      }
+    }
+    latest.current.onFile(file);
+  }, []);
+
+  // Ctrl/Cmd+V anywhere on the page while this zone is on screen — unless the
   // user is typing in a field, or another dialog sits on top of it.
   useEffect(() => {
+    if (!enabled) return;
     const onPaste = (e: ClipboardEvent) => {
       const zone = zoneRef.current;
       if (!zone || zone.offsetParent === null) return;
       if (isTypingTarget(document.activeElement) || isTypingTarget(e.target as Element | null))
         return;
-      const dialogs = Array.from(
-        document.querySelectorAll('[role="dialog"], [role="alertdialog"]'),
-      );
+      const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'));
       if (dialogs.length > 0 && !dialogs.some((d) => d.contains(zone))) return;
-      const files = filesFromClipboard(e.clipboardData);
-      if (files.length === 0) return;
-      if (deliver(files)) e.preventDefault();
+      const file = fileFromClipboard(e.clipboardData);
+      if (!file) return;
+      e.preventDefault();
+      deliver(file);
     };
-    document.addEventListener("paste", onPaste);
-    return () => document.removeEventListener("paste", onPaste);
-  }, []);
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [enabled, deliver]);
 
   // A file dropped just outside the zone must not make the browser open it in a new tab.
   useEffect(() => {
@@ -108,14 +142,16 @@ export function FileDropzone({ children, className }: { children: ReactNode; cla
   }, []);
 
   const onDragEnter = (e: DragEvent<HTMLDivElement>) => {
-    if (!hasFiles(e.dataTransfer)) return;
+    if (disabled || !hasFiles(e.dataTransfer)) return;
     e.preventDefault();
     depth.current += 1;
     setDragging(true);
   };
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (!hasFiles(e.dataTransfer)) return;
+    if (disabled || !hasFiles(e.dataTransfer)) return;
+    // Both stop the browser from opening the file in a new tab and from ignoring the drop.
     e.preventDefault();
+    e.stopPropagation();
     e.dataTransfer.dropEffect = "copy";
   };
   const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
@@ -125,9 +161,11 @@ export function FileDropzone({ children, className }: { children: ReactNode; cla
   };
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     depth.current = 0;
     setDragging(false);
-    deliver(Array.from(e.dataTransfer.files ?? []));
+    if (disabled) return;
+    deliver(e.dataTransfer?.files?.[0]);
   };
 
   return (
@@ -140,16 +178,14 @@ export function FileDropzone({ children, className }: { children: ReactNode; cla
       onDrop={onDrop}
       className={cn(
         "relative grid gap-1.5 rounded-md border border-dashed border-border/70 p-2 transition-colors",
-        dragging && "border-primary bg-primary/10",
+        dragging && DRAG_CLASS,
         className,
       )}
     >
       {children}
-      <span className="text-xs text-muted-foreground/80">
-        or drag &amp; drop, or paste (Ctrl/⌘+V) a PDF or photo here
-      </span>
+      <span className="text-xs text-muted-foreground/80">{hint}</span>
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-md bg-background/85 text-sm font-medium text-primary">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-md bg-background/85 text-sm font-medium text-amber-500">
           <Upload className="size-4" />
           Drop file here
         </div>
