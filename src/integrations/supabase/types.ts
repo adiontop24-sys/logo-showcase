@@ -139,6 +139,7 @@ export type Database = {
           id: string
           name: string
           slug: string
+          status: Database["public"]["Enums"]["resource_status"]
           upcoming_exam: boolean
           year: number
         }
@@ -151,6 +152,7 @@ export type Database = {
           id?: string
           name: string
           slug: string
+          status?: Database["public"]["Enums"]["resource_status"]
           upcoming_exam?: boolean
           year: number
         }
@@ -162,6 +164,7 @@ export type Database = {
           id?: string
           name?: string
           slug?: string
+          status?: Database["public"]["Enums"]["resource_status"]
           upcoming_exam?: boolean
           year?: number
         }

@@ -318,6 +318,7 @@ export async function fetchSubjects(branch: string, year: number): Promise<Subje
     .select("*")
     .contains("branches", [branch])
     .eq("year", year)
+    .eq("status", "approved")
     .order("name");
   fail(error);
   const list = subjects ?? [];
@@ -346,7 +347,12 @@ export async function fetchAllSubjects(): Promise<Subject[]> {
 }
 
 export async function fetchSubjectHub(slug: string): Promise<{ subject: Subject; resources: Resource[] } | null> {
-  const { data: subject, error } = await supabase.from("subjects").select("*").eq("slug", slug).maybeSingle();
+  const { data: subject, error } = await supabase
+    .from("subjects")
+    .select("*")
+    .eq("slug", slug)
+    .eq("status", "approved")
+    .maybeSingle();
   fail(error);
   if (!subject) return null;
   const { data: resources, error: e2 } = await supabase
@@ -571,9 +577,39 @@ export async function setAdsEnabled(enabled: boolean): Promise<void> {
 
 /* ---------- Student contributions (pending until a moderator publishes them) ---------- */
 
+/**
+ * A student proposes a brand-new subject with their upload. It is inserted as
+ * `status = 'pending'` and stays hidden from the public until a moderator
+ * approves it. The id is generated here because guests cannot read a pending
+ * row back (the public select policy only exposes approved subjects).
+ */
+export async function proposeSubject(input: { name: string; code: string; branch: string; year: number }): Promise<string> {
+  const name = input.name.trim();
+  if (!name) throw new Error("Enter the subject name.");
+  if (!BRANCHES.some((b) => b.key === input.branch)) throw new Error("Choose a branch.");
+  const id = crypto.randomUUID();
+  const { error } = await supabase.from("subjects").insert({
+    id,
+    name,
+    code: input.code.trim(),
+    branch: input.branch,
+    branches: [input.branch],
+    year: input.year,
+    slug: `${input.branch}-y${input.year}-${slugify(name)}`,
+    status: "pending",
+  });
+  if (error) {
+    if (error.code === "23505") throw new Error("That subject already exists — pick it from the list.");
+    throw new Error(error.message ?? "Could not add the new subject.");
+  }
+  return id;
+}
+
 /** A visitor's contribution: PDF to the inbox bucket, row waiting as `status = 'pending'`. */
 export async function submitForReview(input: {
-  subjectId: string;
+  subjectId?: string;
+  /** Set instead of `subjectId` to propose a brand-new subject along with the upload. */
+  newSubject?: { name: string; code: string; branch: string; year: number };
   draft: ResourceDraft;
   file: File;
 }): Promise<void> {
@@ -581,7 +617,10 @@ export async function submitForReview(input: {
   if (!input.draft.title.trim()) throw new Error("Give your upload a title.");
   if (!fields.composer_name) throw new Error("Add your name so we can credit you.");
   checkFile(input.file, SUBMISSION_MAX_FILE_BYTES);
-  const filePath = `${input.subjectId}/${crypto.randomUUID()}.pdf`;
+  // A proposed subject is created first, so the upload can point at its new id.
+  const subjectId = input.newSubject ? await proposeSubject(input.newSubject) : (input.subjectId ?? "").trim();
+  if (!subjectId) throw new Error("Choose a subject.");
+  const filePath = `${subjectId}/${crypto.randomUUID()}.pdf`;
   const { error: uploadError } = await supabase.storage
     .from(SUBMISSION_BUCKET)
     .upload(filePath, input.file, { contentType: "application/pdf" });
@@ -590,7 +629,7 @@ export async function submitForReview(input: {
   const { error } = await supabase.from("resources").insert({
     ...fields,
     file_size_bytes: input.file.size,
-    subject_id: input.subjectId,
+    subject_id: subjectId,
     content_md: null,
     file_bucket: SUBMISSION_BUCKET,
     file_path: filePath,
@@ -602,7 +641,7 @@ export async function submitForReview(input: {
 export async function fetchPendingResources() {
   const { data, error } = await supabase
     .from("resources")
-    .select("*, subjects(slug, name, branches, year)")
+    .select("*, subjects(slug, name, branches, year, status)")
     .eq("status", "pending")
     .order("created_at", { ascending: false })
     .limit(500);
@@ -663,11 +702,33 @@ export async function approveResource(input: {
   }
   // Published successfully, so the inbox copy is no longer needed.
   if (input.resource.file_path) await supabase.storage.from(SUBMISSION_BUCKET).remove([input.resource.file_path]);
+  // A subject proposed with this upload goes live together with the PDF.
+  const { error: subjectError } = await supabase.from("subjects").update({ status: "approved" }).eq("id", input.subjectId);
+  fail(subjectError);
 }
 
 /** Declines a pending contribution: drops the inbox file and marks the row rejected. */
-export async function rejectResource(resource: Pick<Resource, "id" | "file_path">): Promise<void> {
+export async function rejectResource(
+  resource: Pick<Resource, "id" | "file_path" | "subject_id">,
+): Promise<void> {
   const { error } = await supabase.from("resources").update({ status: "rejected" }).eq("id", resource.id);
   fail(error);
   if (resource.file_path) await supabase.storage.from(SUBMISSION_BUCKET).remove([resource.file_path]);
+  // If this upload came with a brand-new subject that has nothing else on it,
+  // drop that still-pending subject too so it never lingers.
+  const { data: subject } = await supabase
+    .from("subjects")
+    .select("status")
+    .eq("id", resource.subject_id)
+    .maybeSingle();
+  if (subject?.status !== "pending") return;
+  const { count } = await supabase
+    .from("resources")
+    .select("id", { count: "exact", head: true })
+    .eq("subject_id", resource.subject_id)
+    .neq("status", "rejected");
+  if ((count ?? 0) === 0) {
+    const { error: subjectError } = await supabase.from("subjects").delete().eq("id", resource.subject_id);
+    if (subjectError) throw new Error(subjectError.message);
+  }
 }

@@ -506,6 +506,7 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
       <div className="grid gap-1.5">
         <div className="flex flex-wrap gap-1.5">
           <Tag tone="gold">Pending</Tag>
+          {r.subjects?.status === "pending" && <Tag tone="teal">New Subject Request</Tag>}
           <ResourceBadges r={r} />
         </div>
         <h3 className="font-bold">{r.title}</h3>
