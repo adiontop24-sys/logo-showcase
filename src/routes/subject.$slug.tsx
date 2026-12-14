@@ -1,8 +1,10 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, notFound } from "@tanstack/react-router";
-import { ChevronLeft, Share2 } from "lucide-react";
+import { ChevronLeft, Share2, Upload } from "lucide-react";
+import { useState } from "react";
 
 import bg from "@/assets/bg-study.jpg.asset.json";
+import { ContributeDialog } from "@/components/vault/ContributeDialog";
 import { PageError, PageShell } from "@/components/vault/PageShell";
 import { PromoSlot } from "@/components/vault/PromoSlot";
 import {
@@ -86,6 +88,7 @@ function SubjectHub() {
   const { slug } = Route.useParams();
   const search = Route.useSearch();
   const { data: hub } = useSuspenseQuery(subjectHubQuery(slug));
+  const [contributeOpen, setContributeOpen] = useState(false);
   if (!hub) return null;
   const { subject, resources } = hub;
   const tab: ResourceType = isResourceType(search.tab) ? search.tab : "notes";
@@ -135,16 +138,23 @@ function SubjectHub() {
             {subject.upcoming_exam && <Tag tone="gold">🔥 Upcoming Exam</Tag>}
           </p>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0 text-teal"
-          onClick={() => shareOnWhatsApp(`${subject.name} notes, PYQs & cheatsheets on GBP Vault`, `/subject/${subject.slug}`)}
-        >
-          <Share2 />
-          <span className="hidden sm:inline">Share on WhatsApp</span>
-          <span className="sm:hidden">Share</span>
-        </Button>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-teal"
+            onClick={() => shareOnWhatsApp(`${subject.name} notes, PYQs & cheatsheets on GBP Vault`, `/subject/${subject.slug}`)}
+          >
+            <Share2 />
+            <span className="hidden sm:inline">Share on WhatsApp</span>
+            <span className="sm:hidden">Share</span>
+          </Button>
+          <Button size="sm" onClick={() => setContributeOpen(true)}>
+            <Upload />
+            <span className="hidden sm:inline">Contribute PDF</span>
+            <span className="sm:hidden">Upload</span>
+          </Button>
+        </div>
       </div>
 
       <nav aria-label="Resource type" className="-mx-4 mt-5 overflow-x-auto border-b border-border px-4">
@@ -256,6 +266,8 @@ function SubjectHub() {
       <div className="mt-6">
         <PromoSlot />
       </div>
+
+      <ContributeDialog open={contributeOpen} onOpenChange={setContributeOpen} defaultSubjectId={subject.id} />
     </PageShell>
   );
 }

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, Pencil, Trash2 } from "lucide-react";
+import { Check, Eye, Pencil, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -12,21 +12,27 @@ import {
   adsQuery,
   allSubjectsQuery,
   addSubjectBranches,
+  approveResource,
   branchesLabel,
   createSubject,
   deleteResource,
   deleteSubject,
   draftFromResource,
   emptyDraft,
+  formatFileSize,
   getFileUrl,
   moderatorResourcesQuery,
+  pendingPreviewUrl,
+  pendingResourcesQuery,
   publishResource,
+  rejectResource,
   safeUrl,
   setAdsEnabled,
   updateResource,
   updateSubject,
   yearLabel,
   type ModeratorResource,
+  type PendingResource,
   type ResourceDraft,
   type Subject,
 } from "@/lib/vaultStore";
@@ -419,6 +425,149 @@ export function Manage() {
           ))}
         </ul>
       </section>
+    </div>
+  );
+}
+
+/* ---------- Pending submissions (student contributions awaiting review) ---------- */
+
+function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => void }) {
+  const refresh = useRefresh();
+  const reject = useMutation({
+    mutationFn: () => rejectResource(r),
+    onSuccess: async () => {
+      toast.success("Submission rejected.");
+      await refresh();
+    },
+    onError: (e) => toast.error(errText(e)),
+  });
+
+  const preview = async () => {
+    if (!r.file_path) return;
+    const tab = window.open("", "_blank");
+    try {
+      const url = await pendingPreviewUrl(r.file_path);
+      if (tab) tab.location.href = url;
+      else window.open(url, "_blank");
+    } catch (e) {
+      tab?.close();
+      toast.error(errText(e));
+    }
+  };
+
+  const contributor = [r.composer_branch, r.composer_year].filter(Boolean).join(", ");
+
+  return (
+    <li className={`${cardClass} grid gap-3 p-4`}>
+      <div className="grid gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
+          <Tag tone="gold">Pending</Tag>
+          <ResourceBadges r={r} />
+        </div>
+        <h3 className="font-bold">{r.title}</h3>
+        <p className="text-xs text-muted-foreground">{subjectLine(r.subjects)}</p>
+        <p className="text-xs text-muted-foreground">
+          By <span className="text-teal">{r.composer_name}</span>
+          {contributor && ` · ${contributor}`}
+        </p>
+        {r.composer_social && <p className="truncate text-xs text-muted-foreground">{r.composer_social}</p>}
+        <p className="text-xs text-muted-foreground">File size: {formatFileSize(r.file_size_bytes) ?? "—"}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {r.file_path && (
+          <Button size="sm" variant="secondary" onClick={preview}>
+            <Eye />
+            Preview PDF
+          </Button>
+        )}
+        <Button size="sm" onClick={onApprove}>
+          <Check />
+          Approve &amp; Publish
+        </Button>
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={reject.isPending}
+          onClick={() => window.confirm(`Reject "${r.title}"? The uploaded file will be removed.`) && reject.mutate()}
+        >
+          <X />
+          Reject
+        </Button>
+      </div>
+    </li>
+  );
+}
+
+function ApproveDialog({ resource, onClose }: { resource: PendingResource; onClose: () => void }) {
+  const refresh = useRefresh();
+  const { data: subjects = [] } = useQuery(allSubjectsQuery());
+  const [draft, setDraft] = useState<ResourceDraft>(() => draftFromResource(resource));
+  const [subjectId, setSubjectId] = useState(resource.subject_id);
+  const approve = useMutation({
+    mutationFn: () => approveResource({ resource, subjectId, draft }),
+    onSuccess: async () => {
+      toast.success("Approved and published.");
+      await refresh();
+      onClose();
+    },
+    onError: (e) => toast.error(errText(e)),
+  });
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Approve &amp; publish</DialogTitle>
+          <DialogDescription>
+            Tweak the details if needed, then publish. The PDF is moved into the public library.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            approve.mutate();
+          }}
+        >
+          <Field label="Subject">
+            <select className={inputClass} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {subjectLine(s)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <ResourceFields draft={draft} onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))} />
+          <Button type="submit" disabled={approve.isPending}>
+            {approve.isPending ? "Publishing…" : "Approve & Publish"}
+          </Button>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The review queue at the top of /admin: every student upload waiting on a decision. */
+export function Pending() {
+  const { data: pending = [] } = useQuery(pendingResourcesQuery());
+  const [approving, setApproving] = useState<PendingResource | null>(null);
+  return (
+    <div className="grid gap-6">
+      <section className="grid gap-2">
+        <h2 className="text-lg font-bold">Pending submissions ({pending.length})</h2>
+        {pending.length === 0 ? (
+          <div className={`${cardClass} p-6 text-center text-sm text-muted-foreground`}>
+            Nothing waiting for review. New student uploads land here.
+          </div>
+        ) : (
+          <ul className="grid gap-3 md:grid-cols-2">
+            {pending.map((r) => (
+              <PendingRow key={r.id} r={r} onApprove={() => setApproving(r)} />
+            ))}
+          </ul>
+        )}
+      </section>
+      {approving && <ApproveDialog resource={approving} onClose={() => setApproving(null)} />}
     </div>
   );
 }

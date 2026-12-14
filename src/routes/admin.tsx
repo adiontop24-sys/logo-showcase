@@ -1,14 +1,16 @@
 import { Link, Navigate, createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import bg from "@/assets/bg-auth.jpg.asset.json";
-import { Manage, Uploader } from "@/components/vault/AdminPanel";
+import { Manage, Pending, Uploader } from "@/components/vault/AdminPanel";
 import { PageShell } from "@/components/vault/PageShell";
 import { pillClass } from "@/components/vault/ui";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { signOutModerator } from "@/lib/moderatorAuth";
+import { pendingResourcesQuery } from "@/lib/vaultStore";
 
 type AdminSearch = { tab?: string };
 
@@ -80,13 +82,15 @@ function Admin() {
 }
 
 const TABS = [
+  { key: "pending", label: "Pending Submissions" },
   { key: "publish", label: "Fast-Publish" },
   { key: "manage", label: "Manage" },
 ];
 
 function Panel({ email }: { email: string | null }) {
-  const { tab = "publish" } = Route.useSearch();
+  const { tab = "pending" } = Route.useSearch();
   const navigate = Route.useNavigate();
+  const { data: pending = [] } = useQuery(pendingResourcesQuery());
   const handleSignOut = async () => {
     try {
       await signOutModerator();
@@ -113,12 +117,17 @@ function Panel({ email }: { email: string | null }) {
       </div>
       <nav aria-label="Moderator sections" className="-mx-4 flex gap-2 overflow-x-auto px-4">
         {TABS.map((t) => (
-          <Link key={t.key} to="/admin" search={{ tab: t.key }} className={pillClass(tab === t.key)}>
+          <Link key={t.key} to="/admin" search={{ tab: t.key }} className={`${pillClass(tab === t.key)} gap-1.5`}>
             {t.label}
+            {t.key === "pending" && pending.length > 0 && (
+              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-xs font-bold text-destructive-foreground">
+                {pending.length}
+              </span>
+            )}
           </Link>
         ))}
       </nav>
-      {tab === "manage" ? <Manage /> : <Uploader />}
+      {tab === "pending" ? <Pending /> : tab === "manage" ? <Manage /> : <Uploader />}
     </div>
   );
 }

@@ -45,6 +45,27 @@ export const FREQUENCY_TAGS = ["🔥 Repeated 3x", "🔥 Repeated 2x", "High Wei
 export const ASSIGNMENT_LABELS = ["Assignment 1", "Assignment 2", "Assignment 3", "Tutorial/Lab"];
 
 export const MODERATOR_MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** Bigger ceiling for student contributions, since phones produce heavier scans. */
+export const SUBMISSION_MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+/** Where student uploads wait until a moderator publishes them. */
+export const SUBMISSION_BUCKET = "submissions";
+/** Bucket the public reads published PDFs from. */
+export const PUBLISHED_BUCKET = "resources";
+
+/** The confirmation students see after contributing. */
+export const CONTRIBUTION_RECEIVED =
+  "Submitted for moderator review! Once approved, your upload will appear live and boost your rank on the Contributors leaderboard.";
+
+/**
+ * Contributor rewards shown on the leaderboard. Edit these to announce the
+ * current cycle; set `enabled` to false to hide the banner entirely.
+ */
+export const CONTRIBUTOR_REWARD = {
+  enabled: true,
+  headline: "Cash reward for the #1 highest contributor",
+  cycle: "Reward cycle: every approved upload counts towards the current cycle. Ask a moderator for this term's prize details.",
+};
 
 export function branchLabel(key: string): string {
   return BRANCHES.find((b) => b.key === key)?.label ?? key;
@@ -525,4 +546,107 @@ export async function deleteResource(r: Pick<Resource, "id" | "file_bucket" | "f
 export async function setAdsEnabled(enabled: boolean): Promise<void> {
   const { error } = await supabase.from("site_settings").update({ ads_enabled: enabled }).eq("id", true);
   fail(error);
+}
+
+/* ---------- Student contributions (pending until a moderator publishes them) ---------- */
+
+/** A visitor's contribution: PDF to the inbox bucket, row waiting as `status = 'pending'`. */
+export async function submitForReview(input: {
+  subjectId: string;
+  draft: ResourceDraft;
+  file: File;
+}): Promise<void> {
+  const fields = toResourceFields(input.draft);
+  if (!input.draft.title.trim()) throw new Error("Give your upload a title.");
+  if (!fields.composer_name) throw new Error("Add your name so we can credit you.");
+  checkFile(input.file, SUBMISSION_MAX_FILE_BYTES);
+  const filePath = `${input.subjectId}/${crypto.randomUUID()}.pdf`;
+  const { error: uploadError } = await supabase.storage
+    .from(SUBMISSION_BUCKET)
+    .upload(filePath, input.file, { contentType: "application/pdf" });
+  if (uploadError) throw new Error("Could not upload the PDF. Please try again.");
+  // No .select(): guests are not allowed to read pending rows back.
+  const { error } = await supabase.from("resources").insert({
+    ...fields,
+    file_size_bytes: input.file.size,
+    subject_id: input.subjectId,
+    content_md: null,
+    file_bucket: SUBMISSION_BUCKET,
+    file_path: filePath,
+    status: "pending",
+  });
+  fail(error);
+}
+
+export async function fetchPendingResources() {
+  const { data, error } = await supabase
+    .from("resources")
+    .select("*, subjects(slug, name, branches, year)")
+    .eq("status", "pending")
+    .order("created_at", { ascending: false })
+    .limit(500);
+  fail(error);
+  return data ?? [];
+}
+export type PendingResource = Awaited<ReturnType<typeof fetchPendingResources>>[number];
+
+export const pendingResourcesQuery = () =>
+  queryOptions({ queryKey: ["moderator", "pending"], queryFn: fetchPendingResources });
+
+/** A short-lived link so a moderator can inspect a pending PDF before deciding. */
+export async function pendingPreviewUrl(filePath: string): Promise<string> {
+  const { data, error } = await supabase.storage.from(SUBMISSION_BUCKET).createSignedUrl(filePath, 300);
+  if (error || !data?.signedUrl) throw new Error(error?.message ?? "Could not open the preview.");
+  return data.signedUrl;
+}
+
+/** Publishes a pending contribution: moves the PDF into the public bucket, then marks it approved. */
+export async function approveResource(input: {
+  resource: Pick<Resource, "id" | "file_path">;
+  subjectId: string;
+  draft: ResourceDraft;
+}): Promise<void> {
+  const fields = toResourceFields(input.draft);
+  if (input.draft.type === "pyq") {
+    if (!input.draft.session.trim()) throw new Error("Add an exam session/year for this PYQ.");
+    if (!input.draft.exam_type.trim()) throw new Error("Choose an exam type for this PYQ.");
+  }
+  if (!fields.composer_name) throw new Error("Keep the contributor's name for credit.");
+  let filePath = input.resource.file_path;
+  if (input.resource.file_path) {
+    const { data: blob, error: downloadError } = await supabase.storage
+      .from(SUBMISSION_BUCKET)
+      .download(input.resource.file_path);
+    if (downloadError || !blob) throw new Error("Could not read the submitted PDF.");
+    const destination = `${input.subjectId}/${crypto.randomUUID()}.pdf`;
+    const { error: uploadError } = await supabase.storage
+      .from(PUBLISHED_BUCKET)
+      .upload(destination, blob, { contentType: "application/pdf" });
+    if (uploadError) throw new Error("Could not publish the PDF. Please try again.");
+    filePath = destination;
+  }
+  const { error } = await supabase
+    .from("resources")
+    .update({
+      ...fields,
+      subject_id: input.subjectId,
+      file_bucket: PUBLISHED_BUCKET,
+      file_path: filePath,
+      status: "approved",
+    })
+    .eq("id", input.resource.id);
+  if (error) {
+    // The copy landed but the row did not: drop the orphan before surfacing the error.
+    if (input.resource.file_path && filePath) await supabase.storage.from(PUBLISHED_BUCKET).remove([filePath]);
+    fail(error);
+  }
+  // Published successfully, so the inbox copy is no longer needed.
+  if (input.resource.file_path) await supabase.storage.from(SUBMISSION_BUCKET).remove([input.resource.file_path]);
+}
+
+/** Declines a pending contribution: drops the inbox file and marks the row rejected. */
+export async function rejectResource(resource: Pick<Resource, "id" | "file_path">): Promise<void> {
+  const { error } = await supabase.from("resources").update({ status: "rejected" }).eq("id", resource.id);
+  fail(error);
+  if (resource.file_path) await supabase.storage.from(SUBMISSION_BUCKET).remove([resource.file_path]);
 }

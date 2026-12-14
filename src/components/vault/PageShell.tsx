@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { Shield, Trophy } from "lucide-react";
+import { Shield, Trophy, Upload } from "lucide-react";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
 import { supabase } from "@/integrations/supabase/client";
 import { moderatorSessionEmail } from "@/lib/moderatorAuth";
+import { ContributeDialog } from "./ContributeDialog";
 import { ModeratorLoginModal } from "./ModeratorLoginModal";
 
 const TAP_WINDOW_MS = 2000;
@@ -14,6 +15,7 @@ let lastCrestTap = 0;
 
 export function PageShell({ bg, children }: { bg: string; children: ReactNode }) {
   const [loginOpen, setLoginOpen] = useState(false);
+  const [contributeOpen, setContributeOpen] = useState(false);
   const [isModerator, setIsModerator] = useState(false);
 
   useEffect(() => {
@@ -82,6 +84,15 @@ export function PageShell({ bg, children }: { bg: string; children: ReactNode })
             </span>
           </Link>
           <nav className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setContributeOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+            >
+              <Upload className="size-4" />
+              <span className="hidden sm:inline">Contribute PDF</span>
+              <span className="sm:hidden">Upload</span>
+            </button>
             <Link
               to="/contributors"
               className="inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground hover:text-teal"
@@ -111,6 +122,7 @@ export function PageShell({ bg, children }: { bg: string; children: ReactNode })
         </div>
       </footer>
       <ModeratorLoginModal open={loginOpen} onOpenChange={setLoginOpen} />
+      <ContributeDialog open={contributeOpen} onOpenChange={setContributeOpen} />
     </div>
   );
 }
