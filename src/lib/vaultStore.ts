@@ -6,8 +6,6 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 
 import { safeFileName, type PreparedFile } from "./vaultDownloads";
-import { canOpenPublicly } from "./vaultFiles";
-import { getPublishedFileUrl } from "./vaultFiles.functions";
 
 type Tables = Database["public"]["Tables"];
 export type Subject = Tables["subjects"]["Row"];
@@ -384,48 +382,28 @@ function checkFile(file: File, maxBytes: number): void {
   if (file.size > maxBytes) throw new Error(`That PDF is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
 }
 
+type FileRef = Pick<Resource, "external_url" | "file_bucket" | "file_path">;
+
 /**
- * A short-lived link to a stored PDF. Pass a file name to make the browser download it.
- * Published files are signed by the server; anything else is readable only by a signed-in moderator.
+ * A link the browser can open straight away: an external link when the resource
+ * has one, otherwise the file's public storage URL. Resolved entirely in the
+ * client, so no server key is needed. Pass a file name to make the browser
+ * download it instead of opening it.
  */
-export async function getFileUrl(
-  r: Pick<Resource, "id" | "status" | "file_bucket" | "file_path">,
-  downloadName?: string,
-): Promise<string> {
+export function getFileUrl(r: FileRef, downloadName?: string): string {
+  const external = safeUrl(r.external_url);
+  if (external) return external;
   if (!r.file_path) throw new Error("This item has no file.");
-  if (canOpenPublicly(r)) {
-    const { url } = await getPublishedFileUrl({ data: downloadName ? { id: r.id, downloadName } : { id: r.id } });
-    if (!url) throw new Error("Could not open the file. Please try again.");
-    return url;
-  }
-  const { data, error } = await supabase.storage
-    .from(r.file_bucket)
-    .createSignedUrl(r.file_path, 3600, downloadName ? { download: downloadName } : undefined);
-  if (error || !data) throw new Error("Could not open the file. Please try again.");
-  return data.signedUrl;
+  const { data } = supabase.storage
+    .from(r.file_bucket || "resources")
+    .getPublicUrl(r.file_path, downloadName ? { download: downloadName } : undefined);
+  if (!data?.publicUrl) throw new Error("Could not open the file. Please try again.");
+  return data.publicUrl;
 }
 
 /** Fetches a stored PDF for the final download click; falls back to a download link if the bytes can't be read. */
-export async function prepareDownload(
-  r: Pick<Resource, "id" | "status" | "file_bucket" | "file_path">,
-  fileName: string,
-): Promise<PreparedFile> {
-  const url = await getFileUrl(r, `${safeFileName(fileName)}.pdf`);
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(String(res.status));
-    const bytes = await res.blob();
-    return { blob: new Blob([bytes], { type: "application/pdf" }) };
-  } catch {
-    return { url };
-  }
-}
-
-/** Fetches an approved PDF for inline viewing without forcing an attachment download. */
-export async function preparePreview(
-  r: Pick<Resource, "id" | "status" | "file_bucket" | "file_path">,
-): Promise<PreparedFile> {
-  const url = await getFileUrl(r);
+export async function prepareDownload(r: FileRef, fileName: string): Promise<PreparedFile> {
+  const url = getFileUrl(r, `${safeFileName(fileName)}.pdf`);
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(String(res.status));

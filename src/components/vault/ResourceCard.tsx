@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Download, Eye, ExternalLink, Share2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -11,8 +11,8 @@ import {
   formatExamType,
   formatFileSize,
   formatUnit,
+  getFileUrl,
   prepareDownload,
-  preparePreview,
   safeUrl,
   whatsappShareUrl,
   yearLabel,
@@ -85,28 +85,53 @@ export function ResourceActions({
 }) {
   const [open, setOpen] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
-  const [fileUrl, setFileUrl] = useState<string | null>(null);
+  /** Where the PDF lives, kept for the "open in new tab" fallback. */
+  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  /** The same PDF as an in-memory application/pdf object URL the browser renders inline. */
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const blobRef = useRef<string | null>(null);
   const link = safeUrl(r.external_url);
   const fullTitle = `${subject.name} — ${r.title}`;
   const fileName = `${subject.name} - ${r.title}`;
   const effectiveDownloadLabel = r.file_path ? downloadLabel : "Download";
 
+  // Swap the held object URL, releasing the previous one so it can't leak.
+  const putBlob = (url: string | null) => {
+    if (blobRef.current) URL.revokeObjectURL(blobRef.current);
+    blobRef.current = url;
+    setBlobUrl(url);
+  };
   // Free the in-memory copy of a viewed PDF when the card goes away.
-  useEffect(() => () => void (fileUrl?.startsWith("blob:") && URL.revokeObjectURL(fileUrl)), [fileUrl]);
+  useEffect(() => () => void (blobRef.current && URL.revokeObjectURL(blobRef.current)), []);
+
+  const closePreview = (next: boolean) => {
+    setOpen(next);
+    if (!next) putBlob(null);
+  };
 
   const view = async () => {
     setOpen(true);
-    if (r.file_path && !fileUrl) {
-      try {
-        const file = await preparePreview(r);
-        setFileUrl(file.blob ? URL.createObjectURL(file.blob) : file.url);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Could not open the file.");
-      }
+    if (blobUrl || pdfUrl) return;
+    setFailed(false);
+    let resolved = false;
+    try {
+      const url = getFileUrl(r);
+      setPdfUrl(url);
+      resolved = true;
+      // Read the bytes and re-wrap them as application/pdf so the browser
+      // renders the file inline instead of stalling or downloading it.
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(String(res.status));
+      const buffer = await res.arrayBuffer();
+      putBlob(URL.createObjectURL(new Blob([buffer], { type: "application/pdf" })));
+    } catch (e) {
+      setFailed(true);
+      if (!resolved) toast.error(e instanceof Error ? e.message : "Could not open the file.");
     }
   };
 
-  const source: GateSource | null = r.file_path
+  const source: GateSource | null = r.file_path || link
     ? { kind: "file", load: () => prepareDownload(r, fileName) }
     : r.content_md
       ? { kind: "sheet", markdown: r.content_md, credit: `Composed by ${r.composer_name} · GBP Vault` }
@@ -116,17 +141,23 @@ export function ResourceActions({
     setOpen(false);
     setGateOpen(true);
   };
+  // Prefer the in-memory copy; fall back to the raw URL while it's still loading.
+  const inlineSrc = blobUrl
+    ? `${blobUrl}#toolbar=1&navpanes=0`
+    : pdfUrl
+      ? `${pdfUrl}#toolbar=1&navpanes=0`
+      : null;
 
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        {!hideView && (r.content_md || r.file_path) && (
+        {!hideView && (r.content_md || r.file_path || link) && (
           <Button size="sm" variant="secondary" onClick={view}>
             <Eye />
             Preview
           </Button>
         )}
-        {(r.content_md || r.file_path) && (
+        {(r.content_md || r.file_path || link) && (
           <Button size={prominent ? "default" : "sm"} variant={prominent ? "default" : "outline"} onClick={download}>
             <Download />
             {effectiveDownloadLabel}
@@ -155,7 +186,7 @@ export function ResourceActions({
         <AdGateModal open={gateOpen} onOpenChange={setGateOpen} title={fullTitle} fileName={fileName} source={source} />
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={closePreview}>
         <DialogContent className="max-h-[94vh] overflow-y-auto sm:max-w-5xl">
           <DialogHeader>
             <DialogTitle>{r.title}</DialogTitle>
@@ -180,19 +211,23 @@ export function ResourceActions({
             <Metadata label="Contributor" value={r.composer_name || null} />
             <Metadata label="File Size" value={formatFileSize(r.file_size_bytes)} />
           </dl>
-          {r.file_path && fileUrl ? (
+          {inlineSrc ? (
             <div className="grid gap-2">
               <iframe
-                src={fileUrl}
-                title={`PDF preview: ${r.title}`}
-                className="h-[55vh] min-h-72 w-full rounded-md border border-border bg-background sm:h-[65vh]"
+                src={inlineSrc}
+                className="w-full h-[65vh] rounded-lg border border-white/10 bg-white"
+                title={r.title}
               />
-              <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-teal hover:underline">
-                PDF not displaying? Open in New Tab
-              </a>
+              {pdfUrl && (
+                <a href={pdfUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-teal hover:underline">
+                  Open PDF in New Tab
+                </a>
+              )}
             </div>
-          ) : r.file_path ? (
-            <p className="text-sm text-muted-foreground">Opening PDF preview…</p>
+          ) : r.file_path || link ? (
+            <p className="text-sm text-muted-foreground">
+              {failed ? "This PDF couldn't be shown here. Open it in a new tab instead." : "Opening PDF preview…"}
+            </p>
           ) : r.content_md ? (
             <Markdown>{r.content_md}</Markdown>
           ) : (
