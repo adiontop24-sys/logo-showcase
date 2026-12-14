@@ -16,8 +16,8 @@ import {
   YEARS,
   allSubjectsQuery,
   emptyDraft,
+  subjectLabel,
   submitForReview,
-  yearLabel,
   type ResourceDraft,
   type ResourceType,
 } from "@/lib/vaultStore";
@@ -88,8 +88,7 @@ export function ContributeDialog({
               <option value="">Choose a subject…</option>
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
-                  {s.code ? ` (${s.code})` : ""} — {yearLabel(s.year)}
+                  {subjectLabel(s)}
                 </option>
               ))}
             </select>

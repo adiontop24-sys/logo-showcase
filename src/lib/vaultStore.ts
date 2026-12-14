@@ -81,6 +81,12 @@ export function yearLabel(year: number): string {
   return YEARS.find((y) => y.value === year)?.label ?? `Year ${year}`;
 }
 
+/** "Basic Mechanical Engineering — ECE (1st Year)": keeps identical subject names apart. */
+export function subjectLabel(s: Pick<Subject, "name" | "branches" | "year">): string {
+  const branch = branchesLabel(s.branches);
+  return branch ? `${s.name} — ${branch} (${yearLabel(s.year)})` : `${s.name} — ${yearLabel(s.year)}`;
+}
+
 export function formatExamType(value: string | null | undefined): string | null {
   if (!value) return null;
   if (value === "CT") return "Mid-Sem";
@@ -459,31 +465,44 @@ export function cleanBranches(keys: string[]): string[] {
   return BRANCHES.map((b) => b.key as string).filter((k) => keys.includes(k));
 }
 
-export async function createSubject(input: { name: string; code: string; branches: string[]; year: number }): Promise<Subject> {
+/**
+ * Adds one subject row per ticked branch, so two branches never share a
+ * subject_id (and therefore never share uploads). Each row carries a single
+ * branch and a branch-prefixed slug. Returns the rows that were created.
+ */
+export async function createSubjects(input: {
+  name: string;
+  code: string;
+  branches: string[];
+  year: number;
+}): Promise<Subject[]> {
   const name = input.name.trim();
   if (!name) throw new Error("Enter the subject name.");
   const branches = cleanBranches(input.branches);
   if (branches.length === 0) throw new Error("Tick at least one branch.");
-  const row = { name, code: input.code.trim(), branches, year: input.year };
+  const code = input.code.trim();
   const base = slugify(name);
-  for (const slug of [base, `${base}-${branches[0]}`, `${base}-${branches[0]}-${input.year}`]) {
-    const { data, error } = await supabase.from("subjects").insert({ ...row, slug }).select().single();
-    if (data) return data;
-    if (error?.code !== "23505") throw new Error(error?.message ?? "Could not add the subject.");
+  const created: Subject[] = [];
+  for (const branch of branches) {
+    const row = { name, code, branches: [branch], branch, year: input.year };
+    let inserted: Subject | null = null;
+    for (const slug of [`${branch}-${base}`, `${branch}-${base}-${input.year}`]) {
+      const { data, error } = await supabase.from("subjects").insert({ ...row, slug }).select().single();
+      if (data) {
+        inserted = data;
+        break;
+      }
+      if (error?.code !== "23505") throw new Error(error?.message ?? "Could not add the subject.");
+    }
+    if (!inserted) throw new Error(`A subject with this name already exists for ${branchLabel(branch)}.`);
+    created.push(inserted);
   }
-  throw new Error("A subject with this name already exists here.");
+  return created;
 }
 
 export async function updateSubject(id: string, patch: Tables["subjects"]["Update"]): Promise<void> {
   const { error } = await supabase.from("subjects").update(patch).eq("id", id);
   fail(error);
-}
-
-/** Lists an existing subject under more branches; never removes one. */
-export async function addSubjectBranches(subject: Pick<Subject, "id" | "branches">, keys: string[]): Promise<void> {
-  const merged = cleanBranches([...subject.branches, ...keys]);
-  if (merged.length === subject.branches.length) return;
-  await updateSubject(subject.id, { branches: merged });
 }
 
 export async function deleteSubject(id: string): Promise<void> {
@@ -542,7 +561,7 @@ export async function updateResource(id: string, subjectId: string, draft: Resou
 export async function deleteResource(r: Pick<Resource, "id" | "file_bucket" | "file_path">): Promise<void> {
   const { error } = await supabase.from("resources").delete().eq("id", r.id);
   fail(error);
-  if (r.file_path) await supabase.storage.from(r.file_bucket).remove([r.file_path]);
+  if (r.file_path) await supabase.storage.from(r.file_bucket || "resources").remove([r.file_path]);
 }
 
 export async function setAdsEnabled(enabled: boolean): Promise<void> {

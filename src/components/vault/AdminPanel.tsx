@@ -11,10 +11,9 @@ import {
   YEARS,
   adsQuery,
   allSubjectsQuery,
-  addSubjectBranches,
   approveResource,
   branchesLabel,
-  createSubject,
+  createSubjects,
   deleteResource,
   deleteSubject,
   draftFromResource,
@@ -28,6 +27,7 @@ import {
   rejectResource,
   safeUrl,
   setAdsEnabled,
+  subjectLabel,
   updateResource,
   updateSubject,
   yearLabel,
@@ -50,7 +50,7 @@ function useRefresh() {
 }
 
 function subjectLine(s: Pick<Subject, "name" | "branches" | "year"> | null) {
-  return s ? `${s.name} — ${branchesLabel(s.branches)}, ${yearLabel(s.year)}` : "Unknown subject";
+  return s ? subjectLabel(s) : "Unknown subject";
 }
 
 /* ---------- Fast-Publish Uploader ---------- */
@@ -77,25 +77,26 @@ export function Uploader() {
 
   const publish = useMutation({
     mutationFn: async () => {
-      let id = subjectId;
-      if (!id) throw new Error("Choose a subject.");
-      if (id === NEW_SUBJECT) {
-        id = (await createSubject({ name: newName, code: newCode, branches, year })).id;
-      } else {
-        const subject = subjects.find((s) => s.id === id);
-        if (subject) await addSubjectBranches(subject, branches);
+      if (!subjectId) throw new Error("Choose a subject.");
+      // A new subject fans out into one row per ticked branch; each branch gets
+      // its own copy of the upload, so branches never share a subject_id.
+      const ids =
+        subjectId === NEW_SUBJECT
+          ? (await createSubjects({ name: newName, code: newCode, branches, year })).map((s) => s.id)
+          : [subjectId];
+      for (const id of ids) {
+        await publishResource({
+          subjectId: id,
+          draft,
+          file: mode === "pdf" ? file : null,
+          markdown: mode === "text" ? markdown : "",
+        });
       }
-      await publishResource({
-        subjectId: id,
-        draft,
-        file: mode === "pdf" ? file : null,
-        markdown: mode === "text" ? markdown : "",
-      });
-      return id;
+      return ids;
     },
-    onSuccess: async (id) => {
-      toast.success("Published. It's live now.");
-      setSubjectId(id);
+    onSuccess: async (ids) => {
+      toast.success(ids.length > 1 ? `Published to ${ids.length} branches. It's live now.` : "Published. It's live now.");
+      setSubjectId(ids[0] ?? "");
       setNewName("");
       setNewCode("");
       setFile(null);
@@ -159,7 +160,8 @@ export function Uploader() {
             <option value="">Choose…</option>
             {options.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}{s.code ? ` (${s.code})` : ""}
+                {subjectLabel(s)}
+                {s.code ? ` · ${s.code}` : ""}
               </option>
             ))}
             <option value={NEW_SUBJECT}>+ Add new subject</option>
@@ -413,7 +415,7 @@ export function Manage() {
               <option value="">All subjects</option>
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {subjectLabel(s)}
                 </option>
               ))}
             </select>
