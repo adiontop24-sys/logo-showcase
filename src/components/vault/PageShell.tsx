@@ -1,7 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { Trophy } from "lucide-react";
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { Shield, Trophy } from "lucide-react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
+import { supabase } from "@/integrations/supabase/client";
+import { moderatorSessionEmail } from "@/lib/moderatorAuth";
 import { ModeratorLoginModal } from "./ModeratorLoginModal";
 
 const TAP_WINDOW_MS = 2000;
@@ -12,7 +14,31 @@ let lastCrestTap = 0;
 
 export function PageShell({ bg, children }: { bg: string; children: ReactNode }) {
   const [loginOpen, setLoginOpen] = useState(false);
-  // The moderator panel has no visible link: five quick taps on the crest open the login modal.
+  const [isModerator, setIsModerator] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const refreshModeratorAccess = () => {
+      void moderatorSessionEmail().then(
+        (email) => {
+          if (alive) setIsModerator(Boolean(email));
+        },
+        () => {
+          if (alive) setIsModerator(false);
+        },
+      );
+    };
+    const { data } = supabase.auth.onAuthStateChange(() => {
+      window.setTimeout(refreshModeratorAccess, 0);
+    });
+    refreshModeratorAccess();
+    return () => {
+      alive = false;
+      data.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Five quick taps on the crest open the hidden login modal.
   const onCrestClick = (e: MouseEvent) => {
     const now = Date.now();
     if (now - lastCrestTap > TAP_WINDOW_MS) crestTaps = 0;
@@ -64,6 +90,17 @@ export function PageShell({ bg, children }: { bg: string; children: ReactNode })
               <Trophy className="size-4" />
               <span className="hidden sm:inline">Contributors</span>
             </Link>
+            {isModerator && (
+              <Link
+                to="/admin"
+                aria-label="Open Moderator Panel"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground hover:text-teal"
+                activeProps={{ className: "text-teal" }}
+              >
+                <Shield className="size-4" />
+                <span>Moderator Panel</span>
+              </Link>
+            )}
           </nav>
         </div>
       </header>

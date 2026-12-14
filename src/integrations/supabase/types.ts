@@ -39,16 +39,19 @@ export type Database = {
           exam_type: string | null
           exam_year: number | null
           external_url: string | null
+          file_size_bytes: number | null
           file_bucket: string
           file_path: string | null
           frequency_tag: string | null
           id: string
+          is_solved: boolean | null
+          session: string | null
           solved: boolean | null
           status: Database["public"]["Enums"]["resource_status"]
           subject_id: string
           title: string
           type: Database["public"]["Enums"]["resource_type"]
-          unit: number | null
+          unit: string | null
         }
         ComputedFields: never
         Insert: {
@@ -62,16 +65,19 @@ export type Database = {
           exam_type?: string | null
           exam_year?: number | null
           external_url?: string | null
+          file_size_bytes?: number | null
           file_bucket?: string
           file_path?: string | null
           frequency_tag?: string | null
           id?: string
+          is_solved?: boolean | null
+          session?: string | null
           solved?: boolean | null
           status?: Database["public"]["Enums"]["resource_status"]
           subject_id: string
           title: string
           type: Database["public"]["Enums"]["resource_type"]
-          unit?: number | null
+          unit?: string | null
         }
         Update: {
           assignment_label?: string | null
@@ -84,16 +90,19 @@ export type Database = {
           exam_type?: string | null
           exam_year?: number | null
           external_url?: string | null
+          file_size_bytes?: number | null
           file_bucket?: string
           file_path?: string | null
           frequency_tag?: string | null
           id?: string
+          is_solved?: boolean | null
+          session?: string | null
           solved?: boolean | null
           status?: Database["public"]["Enums"]["resource_status"]
           subject_id?: string
           title?: string
           type?: Database["public"]["Enums"]["resource_type"]
-          unit?: number | null
+          unit?: string | null
         }
         Relationships: [
           {

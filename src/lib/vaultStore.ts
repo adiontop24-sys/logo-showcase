@@ -40,6 +40,9 @@ export const RESOURCE_TYPES: { key: ResourceType; label: string; plural: string 
 ];
 
 export const PYQ_YEARS = [2026, 2025, 2024, 2023, 2022];
+export const EXAM_SESSION_PRESETS = ["2026-27", "2025-26", "2024-25", "2023-24", "Odd Sem", "Even Sem"] as const;
+export const EXAM_TYPE_PRESETS = ["End-Sem", "Mid-Sem", "CT-1", "CT-2", "Lab/Viva"] as const;
+export const UNIT_PRESETS = ["All Units", "Unit 1", "Unit 2", "Unit 3", "Unit 4", "Unit 5"] as const;
 export const FREQUENCY_TAGS = ["🔥 Repeated 3x", "🔥 Repeated 2x", "High Weightage"];
 export const ASSIGNMENT_LABELS = ["Assignment 1", "Assignment 2", "Assignment 3", "Tutorial/Lab"];
 
@@ -57,6 +60,31 @@ export function branchesLabel(keys: string[]): string {
 
 export function yearLabel(year: number): string {
   return YEARS.find((y) => y.value === year)?.label ?? `Year ${year}`;
+}
+
+export function formatExamType(value: string | null | undefined): string | null {
+  if (!value) return null;
+  if (value === "CT") return "Mid-Sem";
+  if (value === "Sem") return "End-Sem";
+  return value;
+}
+
+export function formatUnit(value: string | number | null | undefined): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (typeof value === "number") return Number.isInteger(value) ? `Unit ${value}` : null;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) return `Unit ${trimmed}`;
+  if (/^unit\s*\d+$/i.test(trimmed)) return `Unit ${trimmed.replace(/^unit\s*/i, "")}`;
+  if (/^all\s*units$/i.test(trimmed)) return "All Units";
+  return trimmed;
+}
+
+export function formatFileSize(bytes: number | null | undefined): string | null {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return null;
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
 }
 
 export function isResourceType(value: unknown): value is ResourceType {
@@ -100,12 +128,14 @@ export function whatsappShareUrl(text: string): string {
 export type ResourceDraft = {
   type: ResourceType;
   title: string;
-  unit: number;
-  exam_type: "CT" | "Sem";
+  unit: string;
+  exam_type: string;
   exam_year: number;
+  session: string;
   frequency_tag: string;
   assignment_label: string;
-  solved: boolean;
+  is_solved: boolean;
+  file_size_bytes: number | null;
   composer_name: string;
   composer_branch: string;
   composer_year: string;
@@ -116,12 +146,14 @@ export function emptyDraft(): ResourceDraft {
   return {
     type: "notes",
     title: "",
-    unit: 1,
-    exam_type: "CT",
+    unit: "Unit 1",
+    exam_type: "",
     exam_year: PYQ_YEARS[0] ?? 2026,
+    session: "",
     frequency_tag: "",
     assignment_label: ASSIGNMENT_LABELS[0] ?? "Assignment 1",
-    solved: true,
+    is_solved: false,
+    file_size_bytes: null,
     composer_name: "",
     composer_branch: "",
     composer_year: "",
@@ -134,12 +166,14 @@ export function draftFromResource(r: Resource): ResourceDraft {
   return {
     type: r.type,
     title: r.title,
-    unit: r.unit ?? base.unit,
-    exam_type: r.exam_type === "Sem" ? "Sem" : "CT",
+    unit: formatUnit(r.unit) ?? base.unit,
+    exam_type: formatExamType(r.exam_type) ?? "",
     exam_year: r.exam_year ?? base.exam_year,
+    session: r.session ?? "",
     frequency_tag: r.frequency_tag ?? "",
     assignment_label: r.assignment_label ?? base.assignment_label,
-    solved: r.solved ?? false,
+    is_solved: r.is_solved ?? r.solved ?? false,
+    file_size_bytes: r.file_size_bytes ?? null,
     composer_name: r.composer_name,
     composer_branch: r.composer_branch,
     composer_year: r.composer_year,
@@ -148,8 +182,11 @@ export function draftFromResource(r: Resource): ResourceDraft {
 }
 
 export function defaultTitle(d: ResourceDraft): string {
-  if (d.type === "notes") return `Unit ${d.unit} Notes`;
-  if (d.type === "pyq") return `${d.exam_type === "CT" ? "CT" : "End-Semester"} Question Paper`;
+  if (d.type === "notes") return `${formatUnit(d.unit) ?? "Unit 1"} Notes`;
+  if (d.type === "pyq") {
+    const exam = formatExamType(d.exam_type);
+    return `${exam === "End-Sem" ? "End-Semester" : exam === "Mid-Sem" || exam?.startsWith("CT-") ? "CT" : "Exam"} Question Paper`;
+  }
   if (d.type === "assignment") return d.assignment_label;
   return "Cheatsheet";
 }
@@ -159,12 +196,15 @@ export function toResourceFields(d: ResourceDraft) {
   return {
     type: d.type,
     title: d.title.trim() || defaultTitle(d),
-    unit: d.type === "notes" ? d.unit : null,
-    exam_type: d.type === "pyq" ? d.exam_type : null,
+    unit: formatUnit(d.unit) || null,
+    exam_type: formatExamType(d.exam_type),
     exam_year: d.type === "pyq" ? d.exam_year : null,
+    session: d.session.trim() || null,
     frequency_tag: d.type === "pyq" && d.frequency_tag ? d.frequency_tag : null,
     assignment_label: d.type === "assignment" ? d.assignment_label : null,
-    solved: d.type === "assignment" ? d.solved : null,
+    solved: d.type === "assignment" ? d.is_solved : null,
+    is_solved: d.is_solved,
+    file_size_bytes: d.file_size_bytes,
     composer_name: d.composer_name.trim(),
     composer_branch: d.composer_branch.trim(),
     composer_year: d.composer_year.trim(),
@@ -381,6 +421,21 @@ export async function prepareDownload(
   }
 }
 
+/** Fetches an approved PDF for inline viewing without forcing an attachment download. */
+export async function preparePreview(
+  r: Pick<Resource, "id" | "status" | "file_bucket" | "file_path">,
+): Promise<PreparedFile> {
+  const url = await getFileUrl(r);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(String(res.status));
+    const bytes = await res.blob();
+    return { blob: new Blob([bytes], { type: "application/pdf" }) };
+  } catch {
+    return { url };
+  }
+}
+
 /* ---------- Moderator reads and writes (allowed only for moderators by the database) ---------- */
 
 export async function fetchPublishedResources() {
@@ -444,6 +499,10 @@ export async function publishResource(input: {
   markdown: string;
 }): Promise<void> {
   const fields = toResourceFields(input.draft);
+  if (input.draft.type === "pyq") {
+    if (!input.draft.session.trim()) throw new Error("Add an exam session/year for this PYQ.");
+    if (!input.draft.exam_type.trim()) throw new Error("Choose an exam type for this PYQ.");
+  }
   if (!fields.composer_name) throw new Error("Enter the composer's name.");
   const markdown = input.markdown.trim();
   if (!input.file && !markdown) throw new Error("Attach a PDF or write the content.");
@@ -458,6 +517,7 @@ export async function publishResource(input: {
   }
   const { error } = await supabase.from("resources").insert({
     ...fields,
+    file_size_bytes: input.file?.size ?? fields.file_size_bytes,
     subject_id: input.subjectId,
     content_md: input.file ? null : markdown,
     file_bucket: "resources",
@@ -469,6 +529,10 @@ export async function publishResource(input: {
 
 export async function updateResource(id: string, subjectId: string, draft: ResourceDraft): Promise<void> {
   const fields = toResourceFields(draft);
+  if (draft.type === "pyq") {
+    if (!draft.session.trim()) throw new Error("Add an exam session/year for this PYQ.");
+    if (!draft.exam_type.trim()) throw new Error("Choose an exam type for this PYQ.");
+  }
   if (!fields.composer_name) throw new Error("Enter the composer's name.");
   const { error } = await supabase.from("resources").update({ ...fields, subject_id: subjectId }).eq("id", id);
   fail(error);

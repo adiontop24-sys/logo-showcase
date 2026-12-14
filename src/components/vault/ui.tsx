@@ -25,13 +25,20 @@ export function pillClass(active: boolean) {
   );
 }
 
-export function Tag({ children, tone = "muted" }: { children: ReactNode; tone?: "muted" | "gold" | "teal" }) {
+export function Tag({
+  children,
+  tone = "muted",
+}: {
+  children: ReactNode;
+  tone?: "muted" | "gold" | "teal" | "green";
+}) {
   return (
     <span
       className={cn(
         "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
         tone === "gold" && "border-primary/40 bg-primary/15 text-primary",
         tone === "teal" && "border-teal/40 bg-teal/10 text-teal",
+        tone === "green" && "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
         tone === "muted" && "border-border bg-background/60 text-muted-foreground",
       )}
     >

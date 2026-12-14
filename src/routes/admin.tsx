@@ -40,13 +40,25 @@ function useModerator(): AuthState {
         if (alive) setState({ status: "signedOut", email: null });
         return;
       }
-      const { data } = await supabase.rpc("has_role", { _user_id: user.id, _role: "admin" });
-      if (alive) setState({ status: data === true ? "moderator" : "denied", email: user.email ?? null });
+      try {
+        const { data, error } = await supabase.rpc("has_role", { _user_id: user.id, _role: "admin" });
+        if (alive) {
+          setState({
+            status: !error && data === true ? "moderator" : "denied",
+            email: user.email ?? null,
+          });
+        }
+      } catch {
+        if (alive) setState({ status: "denied", email: user.email ?? null });
+      }
     };
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       window.setTimeout(() => void check(session?.user ?? null), 0);
     });
-    void supabase.auth.getSession().then(({ data }) => check(data.session?.user ?? null));
+    void supabase.auth
+      .getSession()
+      .then(({ data, error }) => check(!error ? (data.session?.user ?? null) : null))
+      .catch(() => check(null));
     return () => {
       alive = false;
       sub.subscription.unsubscribe();
@@ -74,6 +86,16 @@ const TABS = [
 
 function Panel({ email }: { email: string | null }) {
   const { tab = "publish" } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const handleSignOut = async () => {
+    try {
+      await signOutModerator();
+      toast.success("Signed out.");
+      await navigate({ to: "/" });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not sign out.");
+    }
+  };
   return (
     <div className="grid gap-5">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
@@ -84,9 +106,9 @@ function Panel({ email }: { email: string | null }) {
         <Button
           size="sm"
           variant="outline"
-          onClick={() => void signOutModerator().then(() => toast.success("Moderator logged out."))}
+          onClick={() => void handleSignOut()}
         >
-          Logout Moderator
+          Sign Out
         </Button>
       </div>
       <nav aria-label="Moderator sections" className="-mx-4 flex gap-2 overflow-x-auto px-4">

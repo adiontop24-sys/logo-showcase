@@ -148,12 +148,12 @@ export function Uploader() {
             ))}
           </select>
         </Field>
-        <Field label="Subject">
+        <Field label="Subject (required)">
           <select className={inputClass} value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
             <option value="">Choose…</option>
             {options.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {s.name}{s.code ? ` (${s.code})` : ""}
               </option>
             ))}
             <option value={NEW_SUBJECT}>+ Add new subject</option>

@@ -1,15 +1,19 @@
 import {
   ASSIGNMENT_LABELS,
   BRANCHES,
+  EXAM_TYPE_PRESETS,
+  EXAM_SESSION_PRESETS,
   FREQUENCY_TAGS,
   PYQ_YEARS,
   RESOURCE_TYPES,
+  UNIT_PRESETS,
   YEARS,
   defaultTitle,
   type ResourceDraft,
   type ResourceType,
 } from "@/lib/vaultStore";
 
+import { Button } from "@/components/ui/button";
 import { Field, inputClass } from "./ui";
 
 /** Type, the details that depend on it, and who composed it. Shared by publishing and editing. */
@@ -27,7 +31,10 @@ export function ResourceFields({
           <select
             className={inputClass}
             value={draft.type}
-            onChange={(e) => onChange({ type: e.target.value as ResourceType })}
+            onChange={(e) => {
+              const type = e.target.value as ResourceType;
+              onChange({ type, is_solved: type === "assignment" });
+            }}
           >
             {RESOURCE_TYPES.map((t) => (
               <option key={t.key} value={t.key}>
@@ -36,29 +43,15 @@ export function ResourceFields({
             ))}
           </select>
         </Field>
-        {draft.type === "notes" && (
-          <Field label="Unit">
-            <select className={inputClass} value={draft.unit} onChange={(e) => onChange({ unit: Number(e.target.value) })}>
-              {[1, 2, 3, 4, 5].map((u) => (
-                <option key={u} value={u}>
-                  Unit {u}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
-        {draft.type === "pyq" && (
-          <Field label="Exam">
-            <select
-              className={inputClass}
-              value={draft.exam_type}
-              onChange={(e) => onChange({ exam_type: e.target.value === "Sem" ? "Sem" : "CT" })}
-            >
-              <option value="CT">CT (Mid-Sem)</option>
-              <option value="Sem">Sem (End-Sem)</option>
-            </select>
-          </Field>
-        )}
+        <Field label="Unit / Module">
+          <select className={inputClass} value={draft.unit} onChange={(e) => onChange({ unit: e.target.value })}>
+            {UNIT_PRESETS.map((unit) => (
+              <option key={unit} value={unit}>
+                {unit}
+              </option>
+            ))}
+          </select>
+        </Field>
         {draft.type === "assignment" && (
           <Field label="Label">
             <select
@@ -72,6 +65,30 @@ export function ResourceFields({
             </select>
           </Field>
         )}
+      </div>
+      <div className="grid gap-1.5">
+        <span className="text-sm text-muted-foreground">
+          Exam Type {draft.type === "pyq" ? "(required for PYQs)" : "(optional)"}
+        </span>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Exam type">
+          {EXAM_TYPE_PRESETS.map((examType) => (
+            <Button
+              key={examType}
+              type="button"
+              size="sm"
+              variant={draft.exam_type === examType ? "default" : "outline"}
+              aria-pressed={draft.exam_type === examType}
+              onClick={() => onChange({ exam_type: examType })}
+            >
+              {examType}
+            </Button>
+          ))}
+          {draft.type !== "pyq" && draft.exam_type && (
+            <Button type="button" size="sm" variant="ghost" onClick={() => onChange({ exam_type: "" })}>
+              Clear
+            </Button>
+          )}
+        </div>
       </div>
       {draft.type === "pyq" && (
         <div className="grid grid-cols-2 gap-3">
@@ -100,18 +117,44 @@ export function ResourceFields({
           </Field>
         </div>
       )}
-      {draft.type === "assignment" && (
-        <Field label="Status">
-          <select
-            className={inputClass}
-            value={draft.solved ? "solved" : "questions"}
-            onChange={(e) => onChange({ solved: e.target.value === "solved" })}
-          >
-            <option value="solved">✅ Solved PDF</option>
-            <option value="questions">📄 Questions Only</option>
-          </select>
-        </Field>
-      )}
+      <div className="grid gap-2">
+        <span className="text-sm text-muted-foreground">
+          Exam Session / Year {draft.type === "pyq" ? "(required for PYQs)" : "(optional)"}
+        </span>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Exam session presets">
+          {EXAM_SESSION_PRESETS.map((session) => (
+            <Button
+              key={session}
+              type="button"
+              size="sm"
+              variant={draft.session === session ? "default" : "outline"}
+              aria-pressed={draft.session === session}
+              onClick={() => onChange({ session })}
+            >
+              {session}
+            </Button>
+          ))}
+        </div>
+        <input
+          className={inputClass}
+          value={draft.session}
+          maxLength={40}
+          required={draft.type === "pyq"}
+          placeholder={draft.type === "pyq" ? "Required, choose a pill or enter a custom session" : "Custom session, e.g. Odd 2025"}
+          aria-label="Custom exam session or year"
+          onChange={(e) => onChange({ session: e.target.value })}
+        />
+        <p className="text-xs text-muted-foreground">Choose a preset or enter a custom session. Required for PYQs.</p>
+      </div>
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+        <input
+          type="checkbox"
+          className="size-4 accent-emerald-500"
+          checked={draft.is_solved}
+          onChange={(e) => onChange({ is_solved: e.target.checked })}
+        />
+        <span>Has Solutions / Answer Key</span>
+      </label>
       <Field label="Title">
         <input
           className={inputClass}

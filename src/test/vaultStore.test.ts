@@ -4,6 +4,9 @@ import {
   BRANCHES,
   aggregateContributors,
   emptyDraft,
+  formatExamType,
+  formatFileSize,
+  formatUnit,
   resolveExplore,
   toResourceFields,
   whatsappShareUrl,
@@ -41,8 +44,36 @@ describe("contributors leaderboard", () => {
 
 describe("resource details", () => {
   it("keeps only the details of the chosen type", () => {
-    const f = toResourceFields({ ...emptyDraft(), type: "pyq", exam_type: "Sem", exam_year: 2024, composer_name: "A" });
-    expect(f).toMatchObject({ unit: null, exam_type: "Sem", exam_year: 2024, assignment_label: null, solved: null });
+    const f = toResourceFields({
+      ...emptyDraft(),
+      type: "pyq",
+      exam_type: "Sem",
+      exam_year: 2024,
+      session: " 2024-25 ",
+      composer_name: "A",
+    });
+    expect(f).toMatchObject({
+      unit: "Unit 1",
+      exam_type: "End-Sem",
+      exam_year: 2024,
+      session: "2024-25",
+      assignment_label: null,
+      solved: null,
+      is_solved: false,
+      file_size_bytes: null,
+    });
+  });
+
+  it("stores empty sessions as null for existing optional metadata", () => {
+    expect(toResourceFields({ ...emptyDraft(), composer_name: "A" }).session).toBeNull();
+  });
+
+  it("normalizes legacy academic labels and formats file sizes", () => {
+    expect(formatExamType("CT")).toBe("Mid-Sem");
+    expect(formatExamType("Sem")).toBe("End-Sem");
+    expect(formatUnit(3)).toBe("Unit 3");
+    expect(formatUnit("all units")).toBe("All Units");
+    expect(formatFileSize(2.4 * 1024 * 1024)).toBe("2.4 MB");
   });
 });
 

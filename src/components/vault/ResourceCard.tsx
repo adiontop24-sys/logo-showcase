@@ -7,9 +7,15 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   contributorKey,
+  branchesLabel,
+  formatExamType,
+  formatFileSize,
+  formatUnit,
   prepareDownload,
+  preparePreview,
   safeUrl,
   whatsappShareUrl,
+  yearLabel,
   type Resource,
 } from "@/lib/vaultStore";
 
@@ -19,6 +25,14 @@ import { Markdown } from "./Markdown";
 export { Markdown };
 
 import { Tag, cardClass } from "./ui";
+
+export type ResourceSubject = {
+  slug: string;
+  name: string;
+  code?: string | null;
+  branches?: string[];
+  year?: number;
+};
 
 export function shareOnWhatsApp(text: string, path: string) {
   window.open(whatsappShareUrl(`${text} ${window.location.origin}${path}`), "_blank", "noopener");
@@ -43,16 +57,15 @@ export function ComposerCredit({ r }: { r: Pick<Resource, "composer_name" | "com
 export function ResourceBadges({ r }: { r: Resource }) {
   return (
     <div className="flex flex-wrap gap-1.5">
-      {r.type === "notes" && r.unit && <Tag tone="teal">Unit {r.unit}</Tag>}
-      {r.type === "pyq" && r.exam_type && (
-        <Tag tone="teal">{r.exam_type === "CT" ? "CT · Mid-Sem" : "Sem · End-Sem"}</Tag>
-      )}
+      {formatUnit(r.unit) && <Tag tone={r.type === "notes" ? "teal" : "muted"}>{formatUnit(r.unit)}</Tag>}
+      {formatExamType(r.exam_type) && <Tag tone="teal">{formatExamType(r.exam_type)}</Tag>}
+      {r.session?.trim() && <Tag tone="gold">{r.session.trim()}</Tag>}
       {r.type === "pyq" && r.exam_year && <Tag>{r.exam_year}</Tag>}
+      {(r.is_solved ?? r.solved ?? false) && <Tag tone="green">Solved</Tag>}
+      {formatFileSize(r.file_size_bytes) && <Tag>{formatFileSize(r.file_size_bytes)}</Tag>}
       {r.type === "pyq" && r.frequency_tag && <Tag tone="gold">{r.frequency_tag}</Tag>}
       {r.type === "assignment" && r.assignment_label && <Tag tone="teal">{r.assignment_label}</Tag>}
-      {r.type === "assignment" && r.solved !== null && (
-        <Tag tone={r.solved ? "gold" : "muted"}>{r.solved ? "✅ Solved PDF" : "📄 Questions Only"}</Tag>
-      )}
+      {r.type === "assignment" && !(r.is_solved ?? r.solved ?? false) && <Tag>Questions Only</Tag>}
     </div>
   );
 }
@@ -60,12 +73,12 @@ export function ResourceBadges({ r }: { r: Resource }) {
 export function ResourceActions({
   r,
   subject,
-  downloadLabel = "Download",
+  downloadLabel = "Download PDF",
   prominent = false,
   hideView = false,
 }: {
   r: Resource;
-  subject: { slug: string; name: string };
+  subject: ResourceSubject;
   downloadLabel?: string;
   prominent?: boolean;
   hideView?: boolean;
@@ -76,6 +89,7 @@ export function ResourceActions({
   const link = safeUrl(r.external_url);
   const fullTitle = `${subject.name} — ${r.title}`;
   const fileName = `${subject.name} - ${r.title}`;
+  const effectiveDownloadLabel = r.file_path ? downloadLabel : "Download";
 
   // Free the in-memory copy of a viewed PDF when the card goes away.
   useEffect(() => () => void (fileUrl?.startsWith("blob:") && URL.revokeObjectURL(fileUrl)), [fileUrl]);
@@ -84,7 +98,7 @@ export function ResourceActions({
     setOpen(true);
     if (r.file_path && !fileUrl) {
       try {
-        const file = await prepareDownload(r, fileName);
+        const file = await preparePreview(r);
         setFileUrl(file.blob ? URL.createObjectURL(file.blob) : file.url);
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Could not open the file.");
@@ -98,6 +112,10 @@ export function ResourceActions({
       ? { kind: "sheet", markdown: r.content_md, credit: `Composed by ${r.composer_name} · GBP Vault` }
       : null;
   const download = () => setGateOpen(true);
+  const downloadFromPreview = () => {
+    setOpen(false);
+    setGateOpen(true);
+  };
 
   return (
     <>
@@ -105,13 +123,13 @@ export function ResourceActions({
         {!hideView && (r.content_md || r.file_path) && (
           <Button size="sm" variant="secondary" onClick={view}>
             <Eye />
-            View
+            Preview
           </Button>
         )}
         {(r.content_md || r.file_path) && (
           <Button size={prominent ? "default" : "sm"} variant={prominent ? "default" : "outline"} onClick={download}>
             <Download />
-            {downloadLabel}
+            {effectiveDownloadLabel}
           </Button>
         )}
         {link && !r.file_path && !r.content_md && (
@@ -138,29 +156,52 @@ export function ResourceActions({
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl">
+        <DialogContent className="max-h-[94vh] overflow-y-auto sm:max-w-5xl">
           <DialogHeader>
             <DialogTitle>{r.title}</DialogTitle>
             <DialogDescription>
-              {subject.name} · Composed by {r.composer_name}
+              {subject.name}{subject.code ? ` (${subject.code})` : ""} · Composed by {r.composer_name}
             </DialogDescription>
           </DialogHeader>
-          {r.content_md ? (
-            <Markdown>{r.content_md}</Markdown>
-          ) : fileUrl ? (
+          <dl className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-secondary/40 p-3 text-xs sm:grid-cols-3 lg:grid-cols-4">
+            <Metadata label="Title" value={r.title} />
+            <Metadata label="Subject" value={`${subject.name}${subject.code ? ` (${subject.code})` : ""}`} />
+            <Metadata
+              label="Branch & Year"
+              value={[
+                subject.branches?.length ? branchesLabel(subject.branches) : null,
+                subject.year ? yearLabel(subject.year) : null,
+              ].filter(Boolean).join(" · ") || null}
+            />
+            <Metadata label="Session / Year" value={r.session?.trim() || null} />
+            <Metadata label="Exam Type" value={formatExamType(r.exam_type)} />
+            <Metadata label="Unit / Module" value={formatUnit(r.unit)} />
+            <Metadata label="Solutions" value={(r.is_solved ?? r.solved ?? false) ? "Solved" : "Not marked solved"} />
+            <Metadata label="Contributor" value={r.composer_name || null} />
+            <Metadata label="File Size" value={formatFileSize(r.file_size_bytes)} />
+          </dl>
+          {r.file_path && fileUrl ? (
             <div className="grid gap-2">
-              <iframe src={fileUrl} title={r.title} className="h-[65vh] w-full rounded-md border border-border bg-background" />
+              <iframe
+                src={fileUrl}
+                title={`PDF preview: ${r.title}`}
+                className="h-[55vh] min-h-72 w-full rounded-md border border-border bg-background sm:h-[65vh]"
+              />
               <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-teal hover:underline">
-                Open in a new tab
+                PDF not displaying? Open in New Tab
               </a>
             </div>
+          ) : r.file_path ? (
+            <p className="text-sm text-muted-foreground">Opening PDF preview…</p>
+          ) : r.content_md ? (
+            <Markdown>{r.content_md}</Markdown>
           ) : (
-            <p className="text-sm text-muted-foreground">Opening…</p>
+            <p className="text-sm text-muted-foreground">No preview is available.</p>
           )}
           <div>
-            <Button onClick={download}>
+            <Button size="lg" onClick={downloadFromPreview}>
               <Download />
-              {downloadLabel}
+              {effectiveDownloadLabel}
             </Button>
           </div>
         </DialogContent>
@@ -169,7 +210,16 @@ export function ResourceActions({
   );
 }
 
-export function ResourceCard({ r, subject }: { r: Resource; subject: { slug: string; name: string } }) {
+function Metadata({ label, value }: { label: string; value: string | null }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 truncate font-medium text-foreground">{value ?? "—"}</dd>
+    </div>
+  );
+}
+
+export function ResourceCard({ r, subject }: { r: Resource; subject: ResourceSubject }) {
   return (
     <article className={`${cardClass} grid gap-3 p-4`}>
       <div className="grid gap-2">
