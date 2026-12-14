@@ -635,7 +635,11 @@ export async function publishResource(input: {
     filePath = `${subjectIds[0]}/${crypto.randomUUID()}${fileExtension(input.file)}`;
     const { error } = await supabase.storage
       .from("resources")
-      .upload(filePath, input.file, { contentType: fileContentType(input.file) });
+      .upload(filePath, input.file, {
+        contentType: fileContentType(input.file),
+        cacheControl: "31536000",
+        upsert: false,
+      });
     if (error) throw new Error("Could not upload the file. Please try again.");
   }
   const { error } = await supabase.from("resources").insert(
@@ -744,6 +748,143 @@ export async function setAdsEnabled(enabled: boolean): Promise<void> {
   fail(error);
 }
 
+/* ---------- Storage Optimizer (> 1.5 MB) ---------- */
+
+export const STORAGE_OPTIMIZER_THRESHOLD_BYTES = 1.5 * 1024 * 1024;
+
+export type OptimizerFile = {
+  filePath: string;
+  fileBucket: string;
+  filename: string;
+  title: string;
+  sizeBytes: number;
+  branchCount: number;
+  isImage: boolean;
+};
+
+/**
+ * Queries approved resources with a `file_path`, deduplicated by `file_path`,
+ * resolves live object sizes for large/unknown files, and returns files > 1.5 MB
+ * sorted largest-first.
+ */
+export async function fetchOptimizerFiles(): Promise<OptimizerFile[]> {
+  const { data, error } = await supabase
+    .from("resources")
+    .select("title, subject_id, file_bucket, file_path, file_size_bytes")
+    .eq("status", "approved")
+    .not("file_path", "is", null)
+    .limit(5000);
+  fail(error);
+
+  const grouped = new Map<
+    string,
+    {
+      filePath: string;
+      fileBucket: string;
+      title: string;
+      subjectIds: Set<string>;
+      recordedSize: number | null;
+    }
+  >();
+
+  for (const row of data ?? []) {
+    if (!row.file_path) continue;
+    const existing = grouped.get(row.file_path);
+    if (existing) {
+      existing.subjectIds.add(row.subject_id);
+      if (existing.recordedSize === null && row.file_size_bytes !== null) {
+        existing.recordedSize = row.file_size_bytes;
+      }
+    } else {
+      grouped.set(row.file_path, {
+        filePath: row.file_path,
+        fileBucket: row.file_bucket || PUBLISHED_BUCKET,
+        title: row.title,
+        subjectIds: new Set([row.subject_id]),
+        recordedSize: row.file_size_bytes ?? null,
+      });
+    }
+  }
+
+  const candidates = [...grouped.values()].filter(
+    (item) => item.recordedSize === null || item.recordedSize > STORAGE_OPTIMIZER_THRESHOLD_BYTES,
+  );
+
+  const resolved: OptimizerFile[] = [];
+  const CONCURRENCY = 6;
+  for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+    const batch = candidates.slice(i, i + CONCURRENCY);
+    const results = await Promise.all(
+      batch.map(async (item): Promise<OptimizerFile | null> => {
+        let sizeBytes = item.recordedSize ?? 0;
+        try {
+          const { data: infoData, error: infoError } = await supabase.storage
+            .from(item.fileBucket)
+            .info(item.filePath);
+          if (!infoError && infoData && typeof infoData.size === "number") {
+            sizeBytes = infoData.size;
+          }
+        } catch {
+          // Keep recorded DB size as fallback if storage info fails.
+        }
+        if (sizeBytes <= STORAGE_OPTIMIZER_THRESHOLD_BYTES) return null;
+        const ext = pathExtension(item.filePath);
+        const filename = item.filePath.split("/").pop() || item.filePath;
+        return {
+          filePath: item.filePath,
+          fileBucket: item.fileBucket,
+          filename,
+          title: item.title,
+          sizeBytes,
+          branchCount: item.subjectIds.size,
+          isImage: IMAGE_EXTS.includes(ext),
+        };
+      }),
+    );
+    for (const entry of results) {
+      if (entry) resolved.push(entry);
+    }
+  }
+
+  return resolved.sort((a, b) => b.sizeBytes - a.sizeBytes);
+}
+
+export const optimizerFilesQuery = () =>
+  queryOptions({
+    queryKey: ["moderator", "optimizer-files"],
+    queryFn: fetchOptimizerFiles,
+  });
+
+/** Downloads a storage object using the moderator's session. */
+export async function downloadStorageBlob(fileBucket: string, filePath: string): Promise<Blob> {
+  const { data, error } = await supabase.storage
+    .from(fileBucket || PUBLISHED_BUCKET)
+    .download(filePath);
+  if (error || !data) {
+    throw new Error(error?.message ?? "Could not download the file for compression.");
+  }
+  return data;
+}
+
+/** Overwrites an existing storage object in place with 1-year immutable CDN caching. */
+export async function overwriteOptimizedFile(
+  fileBucket: string,
+  filePath: string,
+  blob: Blob,
+  contentType: string,
+): Promise<void> {
+  const { error } = await supabase.storage
+    .from(fileBucket || PUBLISHED_BUCKET)
+    .upload(filePath, blob, {
+      contentType,
+      cacheControl: "31536000",
+      upsert: true,
+    });
+  if (error) {
+    throw new Error(error.message ?? "Could not overwrite the compressed file.");
+  }
+}
+
 /** Narrows stored files down to the ones no resource row points at any more. */
 async function unsharedFiles(files: { file_bucket: string; file_path: string | null }[]) {
   const keep: { file_bucket: string; file_path: string }[] = [];
@@ -821,7 +962,11 @@ export async function submitForReview(input: {
   const filePath = `${targets[0]}/${crypto.randomUUID()}${fileExtension(input.file)}`;
   const { error: uploadError } = await supabase.storage
     .from(SUBMISSION_BUCKET)
-    .upload(filePath, input.file, { contentType: fileContentType(input.file) });
+    .upload(filePath, input.file, {
+      contentType: fileContentType(input.file),
+      cacheControl: "31536000",
+      upsert: false,
+    });
   if (uploadError) throw new Error("Could not upload the file. Please try again.");
   // No .select(): guests are not allowed to read pending rows back.
   const { error } = await supabase.from("resources").insert(
@@ -921,7 +1066,11 @@ async function publishToPublicBucket(sourcePath: string): Promise<string> {
   const destination = `shared/${crypto.randomUUID()}${ext}`;
   const { error: uploadError } = await supabase.storage
     .from(PUBLISHED_BUCKET)
-    .upload(destination, blob, { contentType: MIME_BY_EXT[ext] ?? "application/pdf" });
+    .upload(destination, blob, {
+      contentType: MIME_BY_EXT[ext] ?? "application/pdf",
+      cacheControl: "31536000",
+      upsert: false,
+    });
   if (uploadError) throw new Error("Could not publish the file. Please try again.");
   return destination;
 }

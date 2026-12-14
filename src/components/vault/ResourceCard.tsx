@@ -90,10 +90,14 @@ export function ResourceActions({
   const [gateOpen, setGateOpen] = useState(false);
   /** Where the file lives, kept for the "open in new tab" fallback. */
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  /** A stored PDF re-wrapped as an application/pdf object URL the browser renders inline. */
+  /** Fallback src when an external image cannot be fetched via CORS. */
+  const [fallbackSrc, setFallbackSrc] = useState<string | null>(null);
+  /** A stored file re-wrapped as an in-memory object URL for single-fetch preview + download reuse. */
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const blobRef = useRef<string | null>(null);
+  const previewBlobRef = useRef<Blob | null>(null);
+  const previewFetchRef = useRef<Promise<Blob | null> | null>(null);
   const link = safeUrl(r.external_url);
   const fullTitle = `${subject.name} — ${r.title}`;
   const fileName = `${subject.name} - ${r.title}`;
@@ -107,8 +111,14 @@ export function ResourceActions({
     blobRef.current = url;
     setBlobUrl(url);
   };
-  // Free the in-memory copy of a viewed PDF when the card goes away.
-  useEffect(() => () => void (blobRef.current && URL.revokeObjectURL(blobRef.current)), []);
+  // Free the in-memory copy of a viewed file when the card goes away.
+  useEffect(
+    () => () => {
+      if (blobRef.current) URL.revokeObjectURL(blobRef.current);
+      previewBlobRef.current = null;
+    },
+    [],
+  );
 
   const closePreview = (next: boolean) => {
     setOpen(next);
@@ -117,29 +127,86 @@ export function ResourceActions({
 
   const view = async () => {
     setOpen(true);
-    if (blobUrl || previewUrl) return;
+    if (blobUrl) return;
+    if (previewBlobRef.current) {
+      putBlob(URL.createObjectURL(previewBlobRef.current));
+      return;
+    }
+    if (previewFetchRef.current) {
+      try {
+        const pending = await previewFetchRef.current;
+        if (pending) putBlob(URL.createObjectURL(pending));
+      } catch {
+        // Error state handled by the in-flight fetch owner.
+      }
+      return;
+    }
     setFailed(false);
-    let resolved = false;
+    setFallbackSrc(null);
+    let url: string;
     try {
-      const url = getFileUrl(r);
+      url = getFileUrl(r);
       setPreviewUrl(url);
-      resolved = true;
-      // Images render straight from the stored URL, so no blob re-wrap is needed.
-      if (isImage) return;
-      // Read the bytes and re-wrap them as application/pdf so the browser
-      // renders the file inline instead of stalling or downloading it.
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(String(res.status));
-      const buffer = await res.arrayBuffer();
-      putBlob(URL.createObjectURL(new Blob([buffer], { type: "application/pdf" })));
     } catch (e) {
       setFailed(true);
-      if (!resolved) toast.error(e instanceof Error ? e.message : "Could not open the file.");
+      toast.error(e instanceof Error ? e.message : "Could not open the file.");
+      return;
+    }
+
+    const fetchTask = (async (): Promise<Blob | null> => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(String(res.status));
+      if (isImage) {
+        const raw = await res.blob();
+        const contentType = raw.type || res.headers.get("content-type") || "image/jpeg";
+        return raw.type ? raw : new Blob([raw], { type: contentType });
+      }
+      // Read the bytes and re-wrap them as application/pdf so the browser
+      // renders the file inline instead of stalling or downloading it.
+      const buffer = await res.arrayBuffer();
+      return new Blob([buffer], { type: "application/pdf" });
+    })();
+
+    previewFetchRef.current = fetchTask;
+    try {
+      const blob = await fetchTask;
+      if (blob) {
+        previewBlobRef.current = blob;
+        putBlob(URL.createObjectURL(blob));
+      }
+    } catch {
+      if (isImage) {
+        setFallbackSrc(url);
+      } else {
+        setFailed(true);
+      }
+    } finally {
+      if (previewFetchRef.current === fetchTask) previewFetchRef.current = null;
     }
   };
 
+  const loadForDownload = async () => {
+    if (previewBlobRef.current) {
+      return { blob: previewBlobRef.current };
+    }
+    if (previewFetchRef.current) {
+      try {
+        const pending = await previewFetchRef.current;
+        if (pending) {
+          previewBlobRef.current = pending;
+          return { blob: pending };
+        }
+      } catch {
+        // Fall back to standard download preparation below.
+      }
+    }
+    const prepared = await prepareDownload(r, fileName);
+    if (prepared.blob) previewBlobRef.current = prepared.blob;
+    return prepared;
+  };
+
   const source: GateSource | null = r.file_path || link
-    ? { kind: "file", load: () => prepareDownload(r, fileName), ext: fileExt }
+    ? { kind: "file", load: loadForDownload, ext: fileExt }
     : r.content_md
       ? { kind: "sheet", markdown: r.content_md, credit: `Composed by ${r.composer_name} · GBP Vault` }
       : null;
@@ -148,12 +215,8 @@ export function ResourceActions({
     setOpen(false);
     setGateOpen(true);
   };
-  // Prefer the in-memory copy; fall back to the raw URL while it's still loading.
-  const pdfSrc = blobUrl
-    ? `${blobUrl}#toolbar=1&navpanes=0`
-    : previewUrl
-      ? `${previewUrl}#toolbar=1&navpanes=0`
-      : null;
+  const imageSrc = isImage ? (blobUrl ?? fallbackSrc) : null;
+  const pdfSrc = !isImage && blobUrl ? `${blobUrl}#toolbar=1&navpanes=0` : null;
 
   return (
     <>
@@ -218,17 +281,19 @@ export function ResourceActions({
             <Metadata label="Contributor" value={r.composer_name || null} />
             <Metadata label="File Size" value={formatFileSize(r.file_size_bytes)} />
           </dl>
-          {isImage && previewUrl ? (
+          {imageSrc ? (
             <div className="grid gap-2">
-              <FilePreview src={previewUrl} title={r.title} isImage />
-              <a
-                href={previewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm text-teal hover:underline"
-              >
-                Open image in New Tab
-              </a>
+              <FilePreview src={imageSrc} title={r.title} isImage />
+              {previewUrl && (
+                <a
+                  href={previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm text-teal hover:underline"
+                >
+                  Open image in New Tab
+                </a>
+              )}
             </div>
           ) : pdfSrc ? (
             <div className="grid gap-2">

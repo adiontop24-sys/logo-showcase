@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Eye, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Eye, HardDrive, Pencil, Plus, RefreshCw, Shrink, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +25,7 @@ import {
   branchesLabel,
   deleteResource,
   deleteSubject,
+  downloadStorageBlob,
   draftFromResource,
   emptyDraft,
   formatFileSize,
@@ -31,6 +33,8 @@ import {
   groupPendingRows,
   isImageResource,
   moderatorResourcesQuery,
+  optimizerFilesQuery,
+  overwriteOptimizedFile,
   pendingPreviewUrl,
   pendingResourcesQuery,
   publishResource,
@@ -43,6 +47,7 @@ import {
   updateSubject,
   yearLabel,
   type ModeratorResource,
+  type OptimizerFile,
   type PendingGroup,
   type PendingResource,
   type ResourceDraft,
@@ -51,6 +56,7 @@ import {
 
 import { FileDropzone, emptySelection, type UploadSelection } from "./FileDropzone";
 import { imagesToPdf } from "@/lib/imagesToPdf";
+import { optimizeImageBlob, optimizePdfBlob } from "@/lib/storageOptimizer";
 import { ResourceBadges } from "./ResourceCard";
 import { ResourceFields } from "./ResourceFields";
 import { FilePreview } from "./FilePreview";
@@ -148,6 +154,184 @@ export function AdsControl() {
         />
       </label>
     </section>
+  );
+}
+
+/* ---------- Storage Optimizer (> 1.5 MB) ---------- */
+
+/**
+ * Collapsible moderator tool to compress existing oversized (> 1.5 MB) storage
+ * files in place without altering any `public.resources` row or `file_path`.
+ */
+export function StorageOptimizer() {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [activePath, setActivePath] = useState<string | null>(null);
+  const [progressText, setProgressText] = useState<string>("");
+  const [skippedPaths, setSkippedPaths] = useState<Record<string, string>>({});
+
+  const {
+    data: files = [],
+    isLoading,
+    isFetching,
+    error,
+    refetch,
+  } = useQuery({
+    ...optimizerFilesQuery(),
+    enabled: open,
+  });
+
+  const compressFile = async (item: OptimizerFile) => {
+    setActivePath(item.filePath);
+    setProgressText("Downloading…");
+    try {
+      const originalBlob = await downloadStorageBlob(item.fileBucket, item.filePath);
+
+      if (item.isImage) {
+        setProgressText("Compressing image…");
+        const compressedBlob = await optimizeImageBlob(originalBlob);
+        setProgressText("Uploading…");
+        await overwriteOptimizedFile(
+          item.fileBucket,
+          item.filePath,
+          compressedBlob,
+          "image/jpeg",
+        );
+        toast.success(
+          `Compressed ${item.filename}: ${formatFileSize(originalBlob.size) ?? "?"} → ${formatFileSize(compressedBlob.size) ?? "?"}`,
+        );
+      } else {
+        setProgressText("Rendering PDF…");
+        const compressedBlob = await optimizePdfBlob(originalBlob, (page, total) => {
+          setProgressText(`Page ${page}/${total}…`);
+        });
+        if (compressedBlob.size >= originalBlob.size) {
+          const msg = `Kept untouched (re-encoded ${formatFileSize(compressedBlob.size) ?? "?"} ≥ original ${formatFileSize(originalBlob.size) ?? "?"})`;
+          setSkippedPaths((prev) => ({ ...prev, [item.filePath]: msg }));
+          toast.info(`${item.filename} is already optimal — kept original untouched.`);
+          return;
+        }
+        setProgressText("Uploading…");
+        await overwriteOptimizedFile(
+          item.fileBucket,
+          item.filePath,
+          compressedBlob,
+          "application/pdf",
+        );
+        toast.success(
+          `Compressed ${item.filename}: ${formatFileSize(originalBlob.size) ?? "?"} → ${formatFileSize(compressedBlob.size) ?? "?"}`,
+        );
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ["moderator", "optimizer-files"] });
+    } catch (e) {
+      toast.error(errText(e));
+    } finally {
+      setActivePath(null);
+      setProgressText("");
+    }
+  };
+
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className={`${cardClass} grid gap-3 border-border/80 p-4`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <HardDrive className="size-4 shrink-0 text-teal" />
+              <span className="min-w-0">
+                <span className="block font-display text-base font-extrabold text-foreground">
+                  Storage Optimizer (&gt; 1.5 MB)
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  Compress oversized approved files in place without changing database rows or links.
+                </span>
+              </span>
+            </span>
+            <ChevronDown
+              className={`size-4 shrink-0 text-muted-foreground transition-transform ${
+                open ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+        </CollapsibleTrigger>
+      </div>
+
+      <CollapsibleContent className="grid gap-3 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+          <p className="text-xs text-muted-foreground">
+            {isLoading
+              ? "Scanning approved files…"
+              : `${files.length} deduplicated file${files.length === 1 ? "" : "s"} larger than 1.5 MB`}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={isFetching || activePath !== null}
+            onClick={() => void refetch()}
+          >
+            <RefreshCw className={isFetching ? "animate-spin" : ""} />
+            Refresh
+          </Button>
+        </div>
+
+        {error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {errText(error)}
+          </p>
+        ) : isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading large files…</p>
+        ) : files.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+            No approved files larger than 1.5 MB found.
+          </p>
+        ) : (
+          <ul className="grid gap-2">
+            {files.map((item) => {
+              const isCompressing = activePath === item.filePath;
+              const skippedNote = skippedPaths[item.filePath];
+              return (
+                <li
+                  key={item.filePath}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-border/70 bg-background/40 p-3"
+                >
+                  <div className="min-w-0 grid gap-0.5">
+                    <p className="truncate text-sm font-semibold">{item.filename}</p>
+                    <p className="truncate text-xs text-muted-foreground">{item.title}</p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <Tag tone="gold">{formatFileSize(item.sizeBytes) ?? `${item.sizeBytes} B`}</Tag>
+                      <Tag tone="teal">
+                        {item.branchCount} branch subject{item.branchCount === 1 ? "" : "s"}
+                      </Tag>
+                      <Tag>{item.isImage ? "Image" : "PDF"}</Tag>
+                      {skippedNote && <Tag tone="muted">{skippedNote}</Tag>}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={activePath !== null}
+                    onClick={() => void compressFile(item)}
+                  >
+                    <Shrink />
+                    {isCompressing ? progressText || "Compressing…" : "Compress"}
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 

@@ -16,6 +16,9 @@ export function isPdfFile(file: File): boolean {
   return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 }
 
+const MAX_IMAGE_EDGE = 1600;
+const PDF_JPEG_QUALITY = 0.78;
+
 type Decoded = {
   source: ImageBitmap | HTMLImageElement;
   width: number;
@@ -28,7 +31,7 @@ type Decoded = {
  * bitmap is preferred; an `<img>` is the fallback when `createImageBitmap` is
  * missing or refuses the file.
  */
-async function decode(file: File): Promise<Decoded> {
+async function decode(file: Blob): Promise<Decoded> {
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -59,31 +62,52 @@ async function decode(file: File): Promise<Decoded> {
   };
 }
 
-/** Re-encode one image to clean, opaque JPEG bytes at its natural pixel size. */
-async function toJpeg(file: File): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+/**
+ * Proportionally downscale an image onto a white canvas capped at `maxEdge`
+ * on its longest side and encode as JPEG at `quality`.
+ */
+export async function compressImageBlob(
+  file: Blob,
+  maxEdge = MAX_IMAGE_EDGE,
+  quality = PDF_JPEG_QUALITY,
+): Promise<{ blob: Blob; width: number; height: number }> {
   const { source, width, height, release } = await decode(file);
   try {
+    const longestEdge = Math.max(1, width, height);
+    const scale = longestEdge > maxEdge ? maxEdge / longestEdge : 1;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, width);
-    canvas.height = Math.max(1, height);
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Your browser can't prepare images for a PDF.");
     // White base so transparent PNG/WEBP don't turn black when saved as JPEG.
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.9),
+      canvas.toBlob(resolve, "image/jpeg", quality),
     );
     if (!blob) throw new Error("Could not process one of the images.");
     return {
-      bytes: new Uint8Array(await blob.arrayBuffer()),
+      blob,
       width: canvas.width,
       height: canvas.height,
     };
   } finally {
     release();
   }
+}
+
+/** Re-encode one image to clean, compressed JPEG bytes capped at 1600px max edge. */
+async function toJpeg(file: File): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  const { blob, width, height } = await compressImageBlob(file, MAX_IMAGE_EDGE, PDF_JPEG_QUALITY);
+  return {
+    bytes: new Uint8Array(await blob.arrayBuffer()),
+    width,
+    height,
+  };
 }
 
 const A4 = { width: 595.28, height: 841.89 };
