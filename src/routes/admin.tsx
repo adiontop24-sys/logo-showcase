@@ -1,14 +1,14 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
+import { Link, Navigate, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import bg from "@/assets/bg-auth.jpg.asset.json";
-import logo from "@/assets/logo.png.asset.json";
 import { Manage, Uploader } from "@/components/vault/AdminPanel";
 import { PageShell } from "@/components/vault/PageShell";
-import { Field, cardClass, inputClass, pillClass } from "@/components/vault/ui";
+import { pillClass } from "@/components/vault/ui";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
+import { signOutModerator } from "@/lib/moderatorAuth";
 
 type AdminSearch = { tab?: string };
 
@@ -57,111 +57,13 @@ function useModerator(): AuthState {
 
 function Admin() {
   const auth = useModerator();
+  // The panel is unlisted: never reveal it. Anyone without a moderator session is
+  // bounced straight to the homepage.
+  if (auth.status === "signedOut" || auth.status === "denied") return <Navigate to="/" replace />;
   return (
     <PageShell bg={bg.url}>
-      {auth.status === "loading" && <p className="py-24 text-center text-sm text-muted-foreground">Checking access…</p>}
-      {auth.status === "signedOut" && <SignIn />}
-      {auth.status === "denied" && (
-        <div className={`${cardClass} mx-auto mt-10 grid max-w-md gap-3 p-6 text-center`}>
-          <h1 className="text-xl font-bold">No moderator access</h1>
-          <p className="text-sm text-muted-foreground">{auth.email} is signed in but isn't a moderator.</p>
-          <Button variant="outline" onClick={() => void supabase.auth.signOut()}>
-            Sign out
-          </Button>
-        </div>
-      )}
-      {auth.status === "moderator" && <Panel email={auth.email} />}
+      {auth.status === "moderator" ? <Panel email={auth.email} /> : null}
     </PageShell>
-  );
-}
-
-function SignIn() {
-  const [mode, setMode] = useState<"signin" | "forgot">("signin");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    const address = email.trim();
-    if (mode === "signin") {
-      const { error: err } = await supabase.auth.signInWithPassword({ email: address, password });
-      if (err) setError(err.message);
-    } else {
-      const { error: err } = await supabase.auth.resetPasswordForEmail(address, {
-        redirectTo: `${window.location.origin}/reset-password`,
-      });
-      if (err) setError(err.message);
-      else setNotice("If that email has an account, a reset link is on its way.");
-    }
-    setBusy(false);
-  };
-
-  const title = mode === "signin" ? "Moderator sign in" : "Reset password";
-
-  return (
-    <div className={`${cardClass} mx-auto mt-6 grid max-w-sm gap-4 p-6`}>
-      <div className="grid justify-items-center gap-2 text-center">
-        <img src={logo.url} alt="" width={72} height={72} className="size-18" />
-        <h1 className="text-xl font-bold">{title}</h1>
-        <p className="text-xs text-muted-foreground">Students don't need an account. This is only for moderators.</p>
-      </div>
-      <form onSubmit={submit} className="grid gap-3">
-        <Field label="Email">
-          <input
-            type="email"
-            required
-            autoComplete="email"
-            className={inputClass}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </Field>
-        {mode !== "forgot" && (
-          <Field label="Password">
-            <input
-              type="password"
-              required
-              minLength={8}
-              autoComplete="current-password"
-              className={inputClass}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </Field>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {notice && (
-          <p role="status" className="text-sm text-teal">
-            {notice}
-          </p>
-        )}
-        <Button type="submit" disabled={busy}>
-          {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Send reset link"}
-        </Button>
-      </form>
-      <div className="flex flex-wrap justify-between gap-2 text-xs">
-        {mode === "forgot" && (
-          <button type="button" className="text-teal hover:underline" onClick={() => setMode("signin")}>
-            Back to sign in
-          </button>
-        )}
-        {mode === "signin" && (
-          <button type="button" className="text-muted-foreground hover:text-teal" onClick={() => setMode("forgot")}>
-            Forgot password?
-          </button>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -182,9 +84,9 @@ function Panel({ email }: { email: string | null }) {
         <Button
           size="sm"
           variant="outline"
-          onClick={() => void supabase.auth.signOut().then(() => toast.success("Signed out."))}
+          onClick={() => void signOutModerator().then(() => toast.success("Moderator logged out."))}
         >
-          Sign out
+          Logout Moderator
         </Button>
       </div>
       <nav aria-label="Moderator sections" className="-mx-4 flex gap-2 overflow-x-auto px-4">

@@ -1,16 +1,31 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { Trophy } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 
-import logo from "@/assets/logo.png.asset.json";
+import { ModeratorLoginModal } from "./ModeratorLoginModal";
+
+const TAP_WINDOW_MS = 2000;
+const TAPS_TO_UNLOCK = 5;
+// Module scope so the count survives the route change a tap can trigger.
+let crestTaps = 0;
+let lastCrestTap = 0;
 
 export function PageShell({ bg, children }: { bg: string; children: ReactNode }) {
-  const navigate = useNavigate();
-  // The moderator panel has no visible link: a double-click on the crest (or typing /admin) opens it.
+  const [loginOpen, setLoginOpen] = useState(false);
+  // The moderator panel has no visible link: five quick taps on the crest open the login modal.
   const onCrestClick = (e: MouseEvent) => {
-    if (e.detail < 2) return;
-    e.preventDefault();
-    void navigate({ to: "/admin" });
+    const now = Date.now();
+    if (now - lastCrestTap > TAP_WINDOW_MS) crestTaps = 0;
+    crestTaps += 1;
+    lastCrestTap = now;
+    if (crestTaps >= TAPS_TO_UNLOCK) {
+      crestTaps = 0;
+      e.preventDefault();
+      setLoginOpen(true);
+      return;
+    }
+    // Keep the crest from navigating away mid-sequence.
+    if (crestTaps > 1) e.preventDefault();
   };
   return (
     <div className="relative flex min-h-screen flex-col">
@@ -24,7 +39,13 @@ export function PageShell({ bg, children }: { bg: string; children: ReactNode })
       <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur-md">
         <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5">
           <Link to="/" onClick={onCrestClick} className="flex min-w-0 items-center gap-2.5">
-            <img src={logo.url} alt="GBP Vault crest" width={40} height={40} className="size-10 shrink-0" />
+            <img
+              src="/images/logo.png"
+              alt="GBP Vault crest"
+              width={40}
+              height={40}
+              className="size-10 shrink-0 rounded-full object-cover"
+            />
             <span className="min-w-0">
               <span className="block truncate font-display text-lg leading-tight font-extrabold tracking-wide">
                 GBP VAULT
@@ -52,6 +73,7 @@ export function PageShell({ bg, children }: { bg: string; children: ReactNode })
           <span>Independent student-run study archive</span>
         </div>
       </footer>
+      <ModeratorLoginModal open={loginOpen} onOpenChange={setLoginOpen} />
     </div>
   );
 }

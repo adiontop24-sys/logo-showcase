@@ -1,5 +1,5 @@
 // GBP Vault service layer: every read and write of subjects, resources, files and settings.
-import { queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
 import { supabase } from "@/integrations/supabase/client";
@@ -320,7 +320,12 @@ export async function fetchAdsEnabled(): Promise<boolean> {
 }
 
 export const subjectsQuery = (branch: string, year: number) =>
-  queryOptions({ queryKey: ["subjects", branch, year], queryFn: () => fetchSubjects(branch, year) });
+  queryOptions({
+    queryKey: ["subjects", branch, year],
+    queryFn: () => fetchSubjects(branch, year),
+    // Keep the previous branch/year's list on screen while the next one loads.
+    placeholderData: keepPreviousData,
+  });
 export const allSubjectsQuery = () => queryOptions({ queryKey: ["subjects", "all"], queryFn: fetchAllSubjects });
 export const subjectHubQuery = (slug: string) =>
   queryOptions({ queryKey: ["subject", slug], queryFn: () => fetchSubjectHub(slug) });
