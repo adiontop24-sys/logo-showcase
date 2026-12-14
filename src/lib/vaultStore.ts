@@ -504,7 +504,7 @@ export async function prepareDownload(r: FileRef, fileName: string): Promise<Pre
 export async function fetchPublishedResources() {
   const { data, error } = await supabase
     .from("resources")
-    .select("*, subjects(slug, name, branches, year)")
+    .select("*, subjects(slug, name, code, branches, year)")
     .eq("status", "approved")
     .order("created_at", { ascending: false })
     .limit(2000);
@@ -522,38 +522,79 @@ export function cleanBranches(keys: string[]): string[] {
 }
 
 /**
- * Adds one subject row per ticked branch, so two branches never share a
- * subject_id (and therefore never share uploads). Each row carries a single
- * branch and a branch-prefixed slug. Returns the rows that were created.
+ * The subject id for a branch/year/name, inserting a `status`-ed row when the
+ * branch has none yet. Matching is case-insensitive on the name and scoped to
+ * one branch, so each branch owns its own subject row. Reports whether a row
+ * was created, letting callers tell "already there" from "just added".
  */
-export async function createSubjects(input: {
+export async function ensureSubject(input: {
   name: string;
   code: string;
-  branches: string[];
+  branch: string;
   year: number;
-}): Promise<Subject[]> {
+  status: "pending" | "approved";
+}): Promise<{ id: string; created: boolean }> {
+  const name = input.name.trim();
+  if (!name) throw new Error("Enter the subject name.");
+  if (!BRANCHES.some((b) => b.key === input.branch)) throw new Error("Choose a branch.");
+  const { data: existing, error: findError } = await supabase
+    .from("subjects")
+    .select("id")
+    .contains("branches", [input.branch])
+    .eq("year", input.year)
+    .ilike("name", name)
+    .limit(1);
+  if (findError) throw new Error(findError.message);
+  const first = existing?.[0];
+  if (first) return { id: first.id, created: false };
+  const id = crypto.randomUUID();
+  const { error } = await supabase.from("subjects").insert({
+    id,
+    name,
+    code: input.code.trim(),
+    branch: input.branch,
+    branches: [input.branch],
+    year: input.year,
+    slug: `${input.branch}-y${input.year}-${slugify(name)}`,
+    status: input.status,
+  });
+  if (error) {
+    if (error.code === "23505") throw new Error("That subject already exists — pick it from the list.");
+    throw new Error(error.message ?? "Could not add the new subject.");
+  }
+  return { id, created: true };
+}
+
+/**
+ * Adds one `approved` subject per branch in a single step, skipping any branch
+ * that already has the same name + year. Returns the subject ids plus which
+ * branches were newly added and which already existed.
+ */
+export async function addSubjectToBranches(input: {
+  name: string;
+  code: string;
+  year: number;
+  branches: string[];
+}): Promise<{ ids: string[]; added: string[]; skipped: string[] }> {
   const name = input.name.trim();
   if (!name) throw new Error("Enter the subject name.");
   const branches = cleanBranches(input.branches);
   if (branches.length === 0) throw new Error("Tick at least one branch.");
-  const code = input.code.trim();
-  const base = slugify(name);
-  const created: Subject[] = [];
+  const ids: string[] = [];
+  const added: string[] = [];
+  const skipped: string[] = [];
   for (const branch of branches) {
-    const row = { name, code, branches: [branch], branch, year: input.year };
-    let inserted: Subject | null = null;
-    for (const slug of [`${branch}-${base}`, `${branch}-${base}-${input.year}`]) {
-      const { data, error } = await supabase.from("subjects").insert({ ...row, slug }).select().single();
-      if (data) {
-        inserted = data;
-        break;
-      }
-      if (error?.code !== "23505") throw new Error(error?.message ?? "Could not add the subject.");
-    }
-    if (!inserted) throw new Error(`A subject with this name already exists for ${branchLabel(branch)}.`);
-    created.push(inserted);
+    const { id, created } = await ensureSubject({
+      name,
+      code: input.code,
+      branch,
+      year: input.year,
+      status: "approved",
+    });
+    ids.push(id);
+    (created ? added : skipped).push(branch);
   }
-  return created;
+  return { ids, added, skipped };
 }
 
 export async function updateSubject(id: string, patch: Tables["subjects"]["Update"]): Promise<void> {
@@ -622,6 +663,68 @@ export async function updateResource(id: string, subjectId: string, draft: Resou
   fail(error);
 }
 
+/** The stored-file pointers and status an extra-branch copy inherits verbatim. */
+type ShareableResource = Pick<
+  Resource,
+  "file_bucket" | "file_path" | "external_url" | "content_md" | "file_size_bytes" | "status"
+>;
+
+/**
+ * Fans an already-stored resource out to extra branches. For each branch it
+ * finds or creates that branch's subject (approved), then inserts a linked row
+ * pointing at the exact same stored file / external link, unless the branch
+ * already carries this title on the same file. Returns how many rows were added.
+ */
+export async function replicateResourceToBranches(input: {
+  source: ShareableResource;
+  draft: ResourceDraft;
+  name: string;
+  code: string;
+  year: number;
+  branches: string[];
+}): Promise<number> {
+  const branches = cleanBranches(input.branches);
+  if (branches.length === 0) return 0;
+  const name = input.name.trim();
+  if (!name) throw new Error("This resource has no subject name to copy across.");
+  const fields = toResourceFields(input.draft);
+  let added = 0;
+  for (const branch of branches) {
+    const { id: subjectId } = await ensureSubject({
+      name,
+      code: input.code,
+      branch,
+      year: input.year,
+      status: "approved",
+    });
+    // Never link the same file + title to one subject twice.
+    const base = supabase
+      .from("resources")
+      .select("id")
+      .eq("subject_id", subjectId)
+      .eq("title", fields.title);
+    const { data: dup, error: dupError } = await (input.source.file_path
+      ? base.eq("file_path", input.source.file_path)
+      : base.is("file_path", null)
+    ).limit(1);
+    if (dupError) throw new Error(dupError.message);
+    if (dup && dup.length > 0) continue;
+    const { error } = await supabase.from("resources").insert({
+      ...fields,
+      subject_id: subjectId,
+      file_bucket: input.source.file_bucket,
+      file_path: input.source.file_path,
+      external_url: input.source.external_url,
+      content_md: input.source.content_md,
+      file_size_bytes: input.source.file_size_bytes ?? fields.file_size_bytes,
+      status: input.source.status,
+    });
+    if (error) throw new Error(error.message);
+    added += 1;
+  }
+  return added;
+}
+
 export async function deleteResource(r: Pick<Resource, "id" | "file_bucket" | "file_path">): Promise<void> {
   const { error } = await supabase.from("resources").delete().eq("id", r.id);
   fail(error);
@@ -674,35 +777,7 @@ export async function resolveSubject(input: {
   branch: string;
   year: number;
 }): Promise<string> {
-  const name = input.name.trim();
-  if (!name) throw new Error("Enter the subject name.");
-  if (!BRANCHES.some((b) => b.key === input.branch)) throw new Error("Choose a branch.");
-  const { data: existing, error: findError } = await supabase
-    .from("subjects")
-    .select("id")
-    .contains("branches", [input.branch])
-    .eq("year", input.year)
-    .ilike("name", name)
-    .limit(1);
-  if (findError) throw new Error(findError.message);
-  const first = existing?.[0];
-  if (first) return first.id;
-  const id = crypto.randomUUID();
-  const { error } = await supabase.from("subjects").insert({
-    id,
-    name,
-    code: input.code.trim(),
-    branch: input.branch,
-    branches: [input.branch],
-    year: input.year,
-    slug: `${input.branch}-y${input.year}-${slugify(name)}`,
-    status: "pending",
-  });
-  if (error) {
-    if (error.code === "23505") throw new Error("That subject already exists — pick it from the list.");
-    throw new Error(error.message ?? "Could not add the new subject.");
-  }
-  return id;
+  return (await ensureSubject({ ...input, status: "pending" })).id;
 }
 
 /**

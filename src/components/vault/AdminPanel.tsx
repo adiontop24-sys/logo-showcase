@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Eye, Pencil, Trash2, X } from "lucide-react";
+import { Check, Eye, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -16,12 +16,12 @@ import {
   BRANCHES,
   MODERATOR_MAX_FILE_BYTES,
   YEARS,
+  addSubjectToBranches,
   adsQuery,
   allSubjectsQuery,
   approvePendingGroup,
   branchLabel,
   branchesLabel,
-  createSubjects,
   deleteResource,
   deleteSubject,
   draftFromResource,
@@ -35,6 +35,7 @@ import {
   pendingResourcesQuery,
   publishResource,
   rejectPendingGroup,
+  replicateResourceToBranches,
   safeUrl,
   setAdsEnabled,
   subjectLabel,
@@ -65,6 +66,33 @@ function useRefresh() {
 
 function subjectLine(s: Pick<Subject, "name" | "branches" | "year"> | null) {
   return s ? subjectLabel(s) : "Unknown subject";
+}
+
+/** A row of toggle pills for picking one or more branches. */
+function BranchPills({
+  selected,
+  onToggle,
+  options = BRANCHES,
+}: {
+  selected: string[];
+  onToggle: (key: string) => void;
+  options?: readonly { key: string; label: string }[];
+}) {
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Branches">
+      {options.map((b) => (
+        <button
+          key={b.key}
+          type="button"
+          className={pillClass(selected.includes(b.key))}
+          aria-pressed={selected.includes(b.key)}
+          onClick={() => onToggle(b.key)}
+        >
+          {b.label}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /* ---------- Monetization & Ads Control ---------- */
@@ -160,14 +188,13 @@ export function Uploader() {
           file = selection.pdf;
         }
       }
-      // A new subject fans out into one row per ticked branch; the file itself
-      // is stored once and shared, so branches never duplicate the upload.
-      const ids =
-        subjectId === NEW_SUBJECT
-          ? (await createSubjects({ name: newName, code: newCode, branches, year })).map(
-              (s) => s.id,
-            )
-          : [subjectId];
+      // The chosen subject (or the typed name) is found-or-created once per
+      // ticked branch, and the one stored file is linked under each of them.
+      const chosen = subjects.find((s) => s.id === subjectId);
+      const name = subjectId === NEW_SUBJECT ? newName : (chosen?.name ?? "");
+      const code = subjectId === NEW_SUBJECT ? newCode : (chosen?.code ?? "");
+      if (!name.trim()) throw new Error("Enter the new subject name.");
+      const { ids } = await addSubjectToBranches({ name, code, year, branches });
       setStage("Publishing…");
       await publishResource({
         subjectIds: ids,
@@ -337,10 +364,33 @@ function EditDialog({ resource, onClose }: { resource: ModeratorResource; onClos
   const { data: subjects = [] } = useQuery(allSubjectsQuery());
   const [draft, setDraft] = useState<ResourceDraft>(() => draftFromResource(resource));
   const [subjectId, setSubjectId] = useState(resource.subject_id);
+  const [extraBranches, setExtraBranches] = useState<string[]>([]);
+  const subject = subjects.find((s) => s.id === subjectId) ?? null;
+  const year = subject?.year ?? resource.subjects?.year ?? 1;
+  const name = subject?.name ?? resource.subjects?.name ?? "";
+  const primaryBranches = subject?.branches ?? resource.subjects?.branches ?? [];
+  const otherBranches = BRANCHES.filter((b) => !primaryBranches.includes(b.key));
+  const toggleExtra = (key: string) =>
+    setExtraBranches((list) =>
+      list.includes(key) ? list.filter((k) => k !== key) : [...list, key],
+    );
   const save = useMutation({
-    mutationFn: () => updateResource(resource.id, subjectId, draft),
-    onSuccess: async () => {
-      toast.success("Saved.");
+    mutationFn: async () => {
+      await updateResource(resource.id, subjectId, draft);
+      if (extraBranches.length === 0) return 0;
+      return replicateResourceToBranches({
+        source: resource,
+        draft,
+        name,
+        code: subject?.code ?? resource.subjects?.code ?? "",
+        year,
+        branches: extraBranches,
+      });
+    },
+    onSuccess: async (added) => {
+      toast.success(
+        added > 0 ? `Saved — also added to ${added} more branch${added === 1 ? "" : "es"}.` : "Saved.",
+      );
       await refresh();
       onClose();
     },
@@ -366,7 +416,10 @@ function EditDialog({ resource, onClose }: { resource: ModeratorResource; onClos
             <select
               className={inputClass}
               value={subjectId}
-              onChange={(e) => setSubjectId(e.target.value)}
+              onChange={(e) => {
+                setSubjectId(e.target.value);
+                setExtraBranches([]);
+              }}
             >
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -375,6 +428,27 @@ function EditDialog({ resource, onClose }: { resource: ModeratorResource; onClos
               ))}
             </select>
           </Field>
+          <div className="grid gap-1.5">
+            <span className="text-sm text-muted-foreground">
+              Also include in other branches (auto-creates subject if missing)
+            </span>
+            <BranchPills selected={extraBranches} onToggle={toggleExtra} options={otherBranches} />
+            {year === 1 && otherBranches.length > 0 && (
+              <button
+                type="button"
+                className="justify-self-start text-xs text-teal hover:underline"
+                onClick={() => setExtraBranches(otherBranches.map((b) => b.key))}
+              >
+                Select All 1st-Year Branches
+              </button>
+            )}
+            {extraBranches.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                The same file is linked under each selected branch, creating the subject there if it
+                does not exist yet.
+              </p>
+            )}
+          </div>
           <ResourceFields
             draft={draft}
             onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
@@ -467,6 +541,107 @@ function ResourceRow({ r }: { r: ModeratorResource }) {
 
 /* ---------- Manage Subjects & Content ---------- */
 
+/** Creates one approved subject per selected branch in a single step. */
+function AddSubjectToBranches() {
+  const refresh = useRefresh();
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [year, setYear] = useState(1);
+  const [branches, setBranches] = useState<string[]>([]);
+  const toggle = (key: string) =>
+    setBranches((list) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]));
+  const allSelected = branches.length === BRANCHES.length;
+  const add = useMutation({
+    mutationFn: () => addSubjectToBranches({ name, code, year, branches }),
+    onSuccess: async ({ added, skipped }) => {
+      const parts = [
+        added.length > 0 ? `added to ${added.length} branch${added.length === 1 ? "" : "es"}` : "",
+        skipped.length > 0 ? `already in ${skipped.length}` : "",
+      ].filter(Boolean);
+      toast.success(`"${name.trim()}" ${parts.join(" · ") || "saved"}.`);
+      setName("");
+      setCode("");
+      setBranches([]);
+      await refresh();
+    },
+    onError: (e) => toast.error(errText(e)),
+  });
+  return (
+    <section className={`${cardClass} grid gap-3 p-4`}>
+      <div>
+        <h2 className="text-lg font-bold">Add Subject to Branches</h2>
+        <p className="text-xs text-muted-foreground">
+          Create one approved subject per selected branch at once. Branches that already have this
+          subject are skipped.
+        </p>
+      </div>
+      <form
+        className="grid gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add.mutate();
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Subject Name (required)">
+            <input
+              className={inputClass}
+              value={name}
+              maxLength={120}
+              required
+              placeholder="e.g. Basic Electronics Engineering"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field label="Subject Code (optional)">
+            <input
+              className={inputClass}
+              value={code}
+              maxLength={30}
+              placeholder="e.g. BEC-101"
+              onChange={(e) => setCode(e.target.value)}
+            />
+          </Field>
+        </div>
+        <Field label="Year">
+          <select
+            className={inputClass}
+            value={year}
+            onChange={(e) => setYear(Number(e.target.value))}
+          >
+            {YEARS.map((y) => (
+              <option key={y.value} value={y.value}>
+                {y.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="grid gap-1.5">
+          <span className="text-sm text-muted-foreground">Branches</span>
+          <BranchPills selected={branches} onToggle={toggle} />
+          <button
+            type="button"
+            className="justify-self-start text-xs text-teal hover:underline"
+            onClick={() => setBranches(allSelected ? [] : BRANCHES.map((b) => b.key))}
+          >
+            {allSelected ? "Clear All Branches" : "Select All Branches"}
+          </button>
+        </div>
+        <Button
+          type="submit"
+          disabled={add.isPending || branches.length === 0}
+          className="justify-self-start"
+        >
+          <Plus />
+          {add.isPending
+            ? "Adding…"
+            : `Add to ${branches.length} branch${branches.length === 1 ? "" : "es"}`}
+        </Button>
+      </form>
+    </section>
+  );
+}
+
 export function Manage() {
   const refresh = useRefresh();
   const { data: subjects = [] } = useQuery(allSubjectsQuery());
@@ -526,6 +701,8 @@ export function Manage() {
           ))}
         </ul>
       </section>
+
+      <AddSubjectToBranches />
 
       <section className="grid gap-2">
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-end">
@@ -698,20 +875,19 @@ function ApproveDialog({ group, onClose }: { group: PendingGroup; onClose: () =>
           }}
         >
           <div className="grid gap-1.5">
-            <span className="text-sm text-muted-foreground">Publish to branches</span>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Publish to branches">
-              {BRANCHES.map((b) => (
-                <button
-                  key={b.key}
-                  type="button"
-                  className={pillClass(branches.includes(b.key))}
-                  aria-pressed={branches.includes(b.key)}
-                  onClick={() => toggleBranch(b.key)}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
+            <span className="text-sm text-muted-foreground">
+              Also include in other branches (auto-creates subject if missing)
+            </span>
+            <BranchPills selected={branches} onToggle={toggleBranch} />
+            {year === 1 && (
+              <button
+                type="button"
+                className="justify-self-start text-xs text-teal hover:underline"
+                onClick={() => setBranches(BRANCHES.map((b) => b.key))}
+              >
+                Select All 1st-Year Branches
+              </button>
+            )}
             <p className="text-xs text-muted-foreground">
               Each selected branch gets its own subject entry for the same upload.
             </p>

@@ -246,7 +246,11 @@ export function FileDropzone({
           size="sm"
           variant="outline"
           disabled={disabled}
-          onClick={() => scanRef.current?.click()}
+          onClick={(e) => {
+            // Don't let this bubble into the zone's own browse click handler.
+            e.stopPropagation();
+            scanRef.current?.click();
+          }}
         >
           <Camera />
           Scan / Take Photo
