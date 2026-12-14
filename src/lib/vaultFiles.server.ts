@@ -31,14 +31,3 @@ export async function signPublishedFile(id: string, downloadName: string | undef
   }
   return toBrowserUrl(data.signedUrl);
 }
-
-/** One upload slot in the submissions inbox, at a path the server picks. The bucket only accepts PDFs up to its size limit. */
-export async function createSubmissionSlot(): Promise<{ path: string; token: string } | null> {
-  const path = `${crypto.randomUUID()}.pdf`;
-  const { data, error } = await supabaseAdmin.storage.from("submissions").createSignedUploadUrl(path);
-  if (error || !data) {
-    console.error("createSubmissionSlot failed", error?.message);
-    return null;
-  }
-  return { path: data.path, token: data.token };
-}

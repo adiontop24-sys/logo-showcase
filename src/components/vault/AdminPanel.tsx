@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Eye, Pencil, Trash2, X } from "lucide-react";
+import { Eye, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -11,7 +11,6 @@ import {
   YEARS,
   adsQuery,
   allSubjectsQuery,
-  approveResource,
   addSubjectBranches,
   branchesLabel,
   createSubject,
@@ -22,7 +21,6 @@ import {
   getFileUrl,
   moderatorResourcesQuery,
   publishResource,
-  rejectResource,
   safeUrl,
   setAdsEnabled,
   updateResource,
@@ -263,7 +261,7 @@ function EditDialog({ resource, onClose }: { resource: ModeratorResource; onClos
   );
 }
 
-function ResourceRow({ r, pending }: { r: ModeratorResource; pending: boolean }) {
+function ResourceRow({ r }: { r: ModeratorResource }) {
   const refresh = useRefresh();
   const [editing, setEditing] = useState(false);
   const run = (fn: () => Promise<void>, done: string) => ({
@@ -274,10 +272,8 @@ function ResourceRow({ r, pending }: { r: ModeratorResource; pending: boolean })
     },
     onError: (e: unknown) => toast.error(errText(e)),
   });
-  const approve = useMutation(run(() => approveResource(r), "Approved and published."));
-  const reject = useMutation(run(() => rejectResource(r), "Rejected."));
   const remove = useMutation(run(() => deleteResource(r), "Deleted."));
-  const busy = approve.isPending || reject.isPending || remove.isPending;
+  const busy = remove.isPending;
   const link = safeUrl(r.external_url);
 
   const preview = async () => {
@@ -325,48 +321,18 @@ function ResourceRow({ r, pending }: { r: ModeratorResource; pending: boolean })
           <Pencil />
           Edit
         </Button>
-        {pending ? (
-          <>
-            <Button size="sm" disabled={busy} onClick={() => approve.mutate()}>
-              <Check />
-              Approve & Publish
-            </Button>
-            <Button size="sm" variant="destructive" disabled={busy} onClick={() => reject.mutate()}>
-              <X />
-              Reject
-            </Button>
-          </>
-        ) : (
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={busy}
-            onClick={() => window.confirm(`Delete "${r.title}"? This cannot be undone.`) && remove.mutate()}
-          >
-            <Trash2 />
-            Delete
-          </Button>
-        )}
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={busy}
+          onClick={() => window.confirm(`Delete "${r.title}"? This cannot be undone.`) && remove.mutate()}
+        >
+          <Trash2 />
+          Delete
+        </Button>
       </div>
       {editing && <EditDialog resource={r} onClose={() => setEditing(false)} />}
     </li>
-  );
-}
-
-/* ---------- Pending Queue ---------- */
-
-export function PendingQueue() {
-  const { data, isLoading, error } = useQuery(moderatorResourcesQuery("pending"));
-  if (isLoading) return <p className="text-sm text-muted-foreground">Loading…</p>;
-  if (error) return <p className="text-sm text-destructive">The queue didn't load. Reload the page to try again.</p>;
-  if (!data || data.length === 0)
-    return <div className={`${cardClass} p-8 text-center text-sm text-muted-foreground`}>No submissions waiting for review.</div>;
-  return (
-    <ul className="grid gap-3">
-      {data.map((r) => (
-        <ResourceRow key={r.id} r={r} pending />
-      ))}
-    </ul>
   );
 }
 
@@ -376,7 +342,7 @@ export function Manage() {
   const refresh = useRefresh();
   const { data: ads = false } = useQuery(adsQuery());
   const { data: subjects = [] } = useQuery(allSubjectsQuery());
-  const { data: resources = [] } = useQuery(moderatorResourcesQuery("approved"));
+  const { data: resources = [] } = useQuery(moderatorResourcesQuery());
   const [filter, setFilter] = useState("");
   const act = useMutation({
     mutationFn: (fn: () => Promise<void>) => fn(),
@@ -449,7 +415,7 @@ export function Manage() {
         </div>
         <ul className="grid gap-3 md:grid-cols-2">
           {shown.map((r) => (
-            <ResourceRow key={r.id} r={r} pending={false} />
+            <ResourceRow key={r.id} r={r} />
           ))}
         </ul>
       </section>

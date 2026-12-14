@@ -62,10 +62,10 @@ export const Route = createFileRoute("/subject/$slug")({
   notFoundComponent: () => <PageError message="Subject not found" />,
 });
 
-function Empty({ what }: { what: string }) {
+function Empty({ filtered = false }: { filtered?: boolean }) {
   return (
     <div className={`${cardClass} p-8 text-center text-sm text-muted-foreground`}>
-      No {what} yet. Have some? Use Submit at the top to share them.
+      {filtered ? "Nothing matches this filter." : "No uploads yet — check back soon"}
     </div>
   );
 }
@@ -146,7 +146,7 @@ function SubjectHub() {
 type TabProps = { items: Resource[]; subject: { slug: string; name: string } };
 
 function NotesTab({ items, subject }: TabProps) {
-  if (items.length === 0) return <Empty what="notes" />;
+  if (items.length === 0) return <Empty />;
   return (
     <>
       {[1, 2, 3, 4, 5].map((unit) => {
@@ -225,7 +225,7 @@ function PyqTab({ items, subject, slug, exam, yr }: TabProps & { slug: string; e
         </div>
       </div>
       {shown.length === 0 ? (
-        <Empty what={items.length === 0 ? "PYQs" : "PYQs for this filter"} />
+        <Empty filtered={items.length > 0} />
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {shown.map((r) => (
@@ -238,7 +238,7 @@ function PyqTab({ items, subject, slug, exam, yr }: TabProps & { slug: string; e
 }
 
 function AssignmentsTab({ items, subject }: TabProps) {
-  if (items.length === 0) return <Empty what="assignments" />;
+  if (items.length === 0) return <Empty />;
   const order = (r: Resource) => {
     const i = ASSIGNMENT_LABELS.indexOf(r.assignment_label ?? "");
     return i === -1 ? ASSIGNMENT_LABELS.length : i;
@@ -255,7 +255,7 @@ function AssignmentsTab({ items, subject }: TabProps) {
 }
 
 function CheatsheetTab({ items, subject }: TabProps) {
-  if (items.length === 0) return <Empty what="cheatsheet" />;
+  if (items.length === 0) return <Empty />;
   return (
     <>
       {items.map((r) => (

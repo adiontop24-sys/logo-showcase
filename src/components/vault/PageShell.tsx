@@ -1,14 +1,17 @@
-import { Link } from "@tanstack/react-router";
-import { Trophy, Upload } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Trophy } from "lucide-react";
+import type { MouseEvent, ReactNode } from "react";
 
 import logo from "@/assets/logo.png.asset.json";
-import { Button } from "@/components/ui/button";
-
-import { SubmitDialog } from "./SubmitDialog";
 
 export function PageShell({ bg, children }: { bg: string; children: ReactNode }) {
-  const [submitOpen, setSubmitOpen] = useState(false);
+  const navigate = useNavigate();
+  // The moderator panel has no visible link: a double-click on the crest (or typing /admin) opens it.
+  const onCrestClick = (e: MouseEvent) => {
+    if (e.detail < 2) return;
+    e.preventDefault();
+    void navigate({ to: "/admin" });
+  };
   return (
     <div className="relative flex min-h-screen flex-col">
       <div
@@ -20,7 +23,7 @@ export function PageShell({ bg, children }: { bg: string; children: ReactNode })
       />
       <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur-md">
         <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5">
-          <Link to="/" className="flex min-w-0 items-center gap-2.5">
+          <Link to="/" onClick={onCrestClick} className="flex min-w-0 items-center gap-2.5">
             <img src={logo.url} alt="GBP Vault crest" width={40} height={40} className="size-10 shrink-0" />
             <span className="min-w-0">
               <span className="block truncate font-display text-lg leading-tight font-extrabold tracking-wide">
@@ -40,10 +43,6 @@ export function PageShell({ bg, children }: { bg: string; children: ReactNode })
               <Trophy className="size-4" />
               <span className="hidden sm:inline">Contributors</span>
             </Link>
-            <Button size="sm" onClick={() => setSubmitOpen(true)}>
-              <Upload />
-              Submit
-            </Button>
           </nav>
         </div>
       </header>
@@ -51,12 +50,8 @@ export function PageShell({ bg, children }: { bg: string; children: ReactNode })
       <footer className="border-t border-border bg-background/80">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-muted-foreground">
           <span>Independent student-run study archive</span>
-          <Link to="/admin" className="hover:text-teal">
-            Moderators
-          </Link>
         </div>
       </footer>
-      <SubmitDialog open={submitOpen} onOpenChange={setSubmitOpen} />
     </div>
   );
 }

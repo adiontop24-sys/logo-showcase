@@ -3,9 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   BRANCHES,
   aggregateContributors,
-  buildGuestRow,
   emptyDraft,
-  guestSubmissionSchema,
   resolveExplore,
   toResourceFields,
   whatsappShareUrl,
@@ -23,27 +21,6 @@ const item = (name: string, type: ContributorItem["type"]): ContributorItem => (
   composer_social: null,
   subject_slug: "s",
   subject_name: "S",
-});
-
-const guest = {
-  name: "Asha",
-  branch: "CSE",
-  year: "2nd Year",
-  social: "",
-  subjectId: "00000000-0000-4000-8000-000000000001",
-  type: "notes" as const,
-  title: "",
-  link: "https://example.com/a.pdf",
-};
-
-describe("guest submissions", () => {
-  it("are always pending, so they stay hidden until approved", () => {
-    expect(buildGuestRow(guestSubmissionSchema.parse(guest), null).status).toBe("pending");
-  });
-
-  it("reject links that are not http(s)", () => {
-    expect(guestSubmissionSchema.safeParse({ ...guest, link: "javascript:alert(1)" }).success).toBe(false);
-  });
 });
 
 describe("contributors leaderboard", () => {

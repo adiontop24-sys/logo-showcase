@@ -122,7 +122,7 @@ function Explore() {
           {q ? (
             "No subject matches your search."
           ) : (
-            "Nothing here yet. Use Submit to share the first notes or papers for this branch and year."
+            "No subjects here yet — check back soon."
           )}
         </div>
       ) : (

@@ -1,16 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import bg from "@/assets/bg-auth.jpg.asset.json";
 import logo from "@/assets/logo.png.asset.json";
-import { Manage, PendingQueue, Uploader } from "@/components/vault/AdminPanel";
+import { Manage, Uploader } from "@/components/vault/AdminPanel";
 import { PageShell } from "@/components/vault/PageShell";
 import { Field, cardClass, inputClass, pillClass } from "@/components/vault/ui";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
-import { moderatorResourcesQuery } from "@/lib/vaultStore";
 
 type AdminSearch = { tab?: string };
 
@@ -20,10 +18,10 @@ export const Route = createFileRoute("/admin")({
   head: () => ({
     meta: [
       { title: "Moderator Panel — GBP Vault" },
-      { name: "description", content: "Sign in to publish and review GBP Vault resources." },
+      { name: "description", content: "Sign in to publish GBP Vault resources." },
       { name: "robots", content: "noindex" },
       { property: "og:title", content: "Moderator Panel — GBP Vault" },
-      { property: "og:description", content: "Sign in to publish and review GBP Vault resources." },
+      { property: "og:description", content: "Sign in to publish GBP Vault resources." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -78,7 +76,7 @@ function Admin() {
 }
 
 function SignIn() {
-  const [mode, setMode] = useState<"signin" | "signup" | "forgot">("signin");
+  const [mode, setMode] = useState<"signin" | "forgot">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -94,14 +92,6 @@ function SignIn() {
     if (mode === "signin") {
       const { error: err } = await supabase.auth.signInWithPassword({ email: address, password });
       if (err) setError(err.message);
-    } else if (mode === "signup") {
-      const { data, error: err } = await supabase.auth.signUp({
-        email: address,
-        password,
-        options: { emailRedirectTo: `${window.location.origin}/admin` },
-      });
-      if (err) setError(err.message);
-      else if (!data.session) setNotice("Check your email and open the confirmation link, then sign in here.");
     } else {
       const { error: err } = await supabase.auth.resetPasswordForEmail(address, {
         redirectTo: `${window.location.origin}/reset-password`,
@@ -112,7 +102,7 @@ function SignIn() {
     setBusy(false);
   };
 
-  const title = mode === "signin" ? "Moderator sign in" : mode === "signup" ? "Create moderator account" : "Reset password";
+  const title = mode === "signin" ? "Moderator sign in" : "Reset password";
 
   return (
     <div className={`${cardClass} mx-auto mt-6 grid max-w-sm gap-4 p-6`}>
@@ -138,7 +128,7 @@ function SignIn() {
               type="password"
               required
               minLength={8}
-              autoComplete={mode === "signin" ? "current-password" : "new-password"}
+              autoComplete="current-password"
               className={inputClass}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -156,13 +146,15 @@ function SignIn() {
           </p>
         )}
         <Button type="submit" disabled={busy}>
-          {busy ? "Please wait…" : mode === "signin" ? "Sign in" : mode === "signup" ? "Create account" : "Send reset link"}
+          {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Send reset link"}
         </Button>
       </form>
       <div className="flex flex-wrap justify-between gap-2 text-xs">
-        <button type="button" className="text-teal hover:underline" onClick={() => setMode(mode === "signin" ? "signup" : "signin")}>
-          {mode === "signin" ? "First time? Create your account" : "Back to sign in"}
-        </button>
+        {mode === "forgot" && (
+          <button type="button" className="text-teal hover:underline" onClick={() => setMode("signin")}>
+            Back to sign in
+          </button>
+        )}
         {mode === "signin" && (
           <button type="button" className="text-muted-foreground hover:text-teal" onClick={() => setMode("forgot")}>
             Forgot password?
@@ -175,13 +167,11 @@ function SignIn() {
 
 const TABS = [
   { key: "publish", label: "Fast-Publish" },
-  { key: "pending", label: "Pending Queue" },
   { key: "manage", label: "Manage" },
 ];
 
 function Panel({ email }: { email: string | null }) {
   const { tab = "publish" } = Route.useSearch();
-  const { data: pending } = useQuery(moderatorResourcesQuery("pending"));
   return (
     <div className="grid gap-5">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
@@ -201,13 +191,10 @@ function Panel({ email }: { email: string | null }) {
         {TABS.map((t) => (
           <Link key={t.key} to="/admin" search={{ tab: t.key }} className={pillClass(tab === t.key)}>
             {t.label}
-            {t.key === "pending" && pending && pending.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-primary px-1.5 text-xs text-primary-foreground">{pending.length}</span>
-            )}
           </Link>
         ))}
       </nav>
-      {tab === "pending" ? <PendingQueue /> : tab === "manage" ? <Manage /> : <Uploader />}
+      {tab === "manage" ? <Manage /> : <Uploader />}
     </div>
   );
 }

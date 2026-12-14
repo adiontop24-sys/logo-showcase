@@ -7,7 +7,7 @@ import type { Database } from "@/integrations/supabase/types";
 
 import { safeFileName, type PreparedFile } from "./vaultDownloads";
 import { canOpenPublicly } from "./vaultFiles";
-import { createSubmissionUpload, getPublishedFileUrl } from "./vaultFiles.functions";
+import { getPublishedFileUrl } from "./vaultFiles.functions";
 
 type Tables = Database["public"]["Tables"];
 export type Subject = Tables["subjects"]["Row"];
@@ -43,7 +43,6 @@ export const PYQ_YEARS = [2026, 2025, 2024, 2023, 2022];
 export const FREQUENCY_TAGS = ["🔥 Repeated 3x", "🔥 Repeated 2x", "High Weightage"];
 export const ASSIGNMENT_LABELS = ["Assignment 1", "Assignment 2", "Assignment 3", "Tutorial/Lab"];
 
-export const GUEST_MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const MODERATOR_MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 export function branchLabel(key: string): string {
@@ -377,81 +376,22 @@ export async function prepareDownload(
   }
 }
 
-/* ---------- Guest submissions (no sign-in, always pending) ---------- */
-
-export const guestSubmissionSchema = z.object({
-  name: z.string().trim().min(1, "Enter your name").max(80),
-  branch: z.string().trim().min(1, "Choose your branch").max(60),
-  year: z.string().trim().min(1, "Choose your year").max(20),
-  social: z
-    .string()
-    .trim()
-    .max(300)
-    .refine((v) => v === "" || safeUrl(v) !== null, "Social link must start with http:// or https://"),
-  subjectId: z.string().uuid("Choose a subject"),
-  type: z.enum(["notes", "pyq", "assignment", "cheatsheet"]),
-  title: z.string().trim().max(200),
-  link: z
-    .string()
-    .trim()
-    .max(500)
-    .refine((v) => v === "" || safeUrl(v) !== null, "Link must start with http:// or https://"),
-});
-export type GuestSubmission = z.infer<typeof guestSubmissionSchema>;
-
-/** The row a guest submission becomes: hidden until a moderator approves it. */
-export function buildGuestRow(input: GuestSubmission, filePath: string | null) {
-  const typeLabel = RESOURCE_TYPES.find((t) => t.key === input.type)?.label ?? "Resource";
-  return {
-    subject_id: input.subjectId,
-    type: input.type,
-    title: input.title || `${typeLabel} by ${input.name}`,
-    composer_name: input.name,
-    composer_branch: input.branch,
-    composer_year: input.year,
-    composer_social: safeUrl(input.social),
-    external_url: safeUrl(input.link),
-    file_bucket: "submissions",
-    file_path: filePath,
-    status: "pending" as const,
-  };
-}
-
-export async function submitGuestResource(raw: GuestSubmission, file: File | null): Promise<void> {
-  const input = guestSubmissionSchema.parse(raw);
-  if (!file && !input.link) throw new Error("Attach a PDF or paste a link.");
-  let filePath: string | null = null;
-  if (file) {
-    checkFile(file, GUEST_MAX_FILE_BYTES);
-    const { slot } = await createSubmissionUpload();
-    if (!slot) throw new Error("Could not upload the PDF. Please try again.");
-    const { error } = await supabase.storage
-      .from("submissions")
-      .uploadToSignedUrl(slot.path, slot.token, file, { contentType: "application/pdf" });
-    if (error) throw new Error("Could not upload the PDF. Please try again.");
-    filePath = slot.path;
-  }
-  // No .select(): guests cannot read pending rows back.
-  const { error } = await supabase.from("resources").insert(buildGuestRow(input, filePath));
-  if (error) throw new Error("Could not send your submission. Please try again.");
-}
-
 /* ---------- Moderator reads and writes (allowed only for moderators by the database) ---------- */
 
-export async function fetchResourcesByStatus(status: "pending" | "approved") {
+export async function fetchPublishedResources() {
   const { data, error } = await supabase
     .from("resources")
     .select("*, subjects(slug, name, branches, year)")
-    .eq("status", status)
+    .eq("status", "approved")
     .order("created_at", { ascending: false })
     .limit(2000);
   fail(error);
   return data ?? [];
 }
-export type ModeratorResource = Awaited<ReturnType<typeof fetchResourcesByStatus>>[number];
+export type ModeratorResource = Awaited<ReturnType<typeof fetchPublishedResources>>[number];
 
-export const moderatorResourcesQuery = (status: "pending" | "approved") =>
-  queryOptions({ queryKey: ["moderator", "resources", status], queryFn: () => fetchResourcesByStatus(status) });
+export const moderatorResourcesQuery = () =>
+  queryOptions({ queryKey: ["moderator", "resources"], queryFn: fetchPublishedResources });
 
 /** Only known branch keys, without repeats. */
 export function cleanBranches(keys: string[]): string[] {
@@ -527,30 +467,6 @@ export async function updateResource(id: string, subjectId: string, draft: Resou
   if (!fields.composer_name) throw new Error("Enter the composer's name.");
   const { error } = await supabase.from("resources").update({ ...fields, subject_id: subjectId }).eq("id", id);
   fail(error);
-}
-
-/** Publishes a guest submission; its PDF moves from the private inbox to the published files. */
-export async function approveResource(r: Pick<Resource, "id" | "subject_id" | "file_bucket" | "file_path">): Promise<void> {
-  let patch: Tables["resources"]["Update"] = { status: "approved" };
-  if (r.file_path && r.file_bucket === "submissions") {
-    const { data: blob, error } = await supabase.storage.from("submissions").download(r.file_path);
-    if (error || !blob) throw new Error("Could not read the submitted PDF.");
-    const newPath = `${r.subject_id}/${crypto.randomUUID()}.pdf`;
-    const { error: upErr } = await supabase.storage
-      .from("resources")
-      .upload(newPath, blob, { contentType: "application/pdf" });
-    if (upErr) throw new Error("Could not publish the PDF.");
-    patch = { ...patch, file_bucket: "resources", file_path: newPath };
-  }
-  const { error } = await supabase.from("resources").update(patch).eq("id", r.id);
-  fail(error);
-  if (patch.file_path && r.file_path) await supabase.storage.from("submissions").remove([r.file_path]);
-}
-
-export async function rejectResource(r: Pick<Resource, "id" | "file_bucket" | "file_path">): Promise<void> {
-  const { error } = await supabase.from("resources").update({ status: "rejected", file_path: null }).eq("id", r.id);
-  fail(error);
-  if (r.file_path) await supabase.storage.from(r.file_bucket).remove([r.file_path]);
 }
 
 export async function deleteResource(r: Pick<Resource, "id" | "file_bucket" | "file_path">): Promise<void> {

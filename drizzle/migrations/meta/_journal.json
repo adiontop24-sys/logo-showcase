@@ -22,6 +22,13 @@
       "when": 1797232211931,
       "tag": "0002_subjects_shared_across_branches",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797232620759,
+      "tag": "0003_moderator_only_uploads",
+      "breakpoints": true
     }
   ]
 }
