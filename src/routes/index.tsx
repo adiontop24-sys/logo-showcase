@@ -3,8 +3,8 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { Search, Share2 } from "lucide-react";
 
 import bg from "@/assets/bg-explore.jpg.asset.json";
+import { AdsterraAd } from "@/components/AdsterraAd";
 import { PageError, PageShell } from "@/components/vault/PageShell";
-import { PromoSlot } from "@/components/vault/PromoSlot";
 import { shareOnWhatsApp } from "@/components/vault/ResourceCard";
 import { Tag, cardClass, inputClass, pillClass } from "@/components/vault/ui";
 import { BRANCHES, RESOURCE_TYPES, YEARS, branchLabel, resolveExplore, subjectsQuery, yearLabel } from "@/lib/vaultStore";
@@ -183,8 +183,8 @@ function Explore() {
         )}
       </div>
 
-      <div className="mt-6">
-        <PromoSlot />
+      <div className="mt-6 flex justify-center">
+        <AdsterraAd unit="banner-320x50" />
       </div>
     </PageShell>
   );

@@ -1,6 +1,7 @@
 import { Download } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { AdsterraAd, AdsterraSmartlink } from "@/components/AdsterraAd";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { buildSheetHtml, deliverFile, safeFileName, type PreparedFile } from "@/lib/vaultDownloads";
@@ -70,9 +71,6 @@ export function AdGateModal({
     onOpenChange(false);
   };
 
-  const adBox =
-    "items-center justify-center rounded-md border border-dashed border-border bg-background/60 text-xs text-muted-foreground";
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] overflow-y-auto border-primary/30 sm:max-w-md">
@@ -106,13 +104,8 @@ export function AdGateModal({
 
         <section aria-label="Advertisement" className="grid justify-items-center gap-1.5">
           <p className="text-[10px] tracking-widest text-muted-foreground uppercase">Advertisement</p>
-          {/* AD SLOT 1 — 300x250 rectangle (larger screens).
-              Paste your non-adult / SFW ad network script or tag inside this box.
-              Do not place anything that looks like a download button here. */}
-          <div className={`hidden h-[250px] w-[300px] sm:flex ${adBox}`}>300 × 250</div>
-          {/* AD SLOT 2 — 320x50 mobile banner (phones).
-              Paste your non-adult / SFW mobile banner script or tag inside this box. */}
-          <div className={`flex h-[50px] w-[320px] max-w-full sm:hidden ${adBox}`}>320 × 50</div>
+          {/* Only renders while the /admin ads toggle is on; never blocks the download. */}
+          <AdsterraAd unit="banner-300x250" />
         </section>
 
         {source.kind === "sheet" && (
@@ -141,6 +134,9 @@ export function AdGateModal({
             {!unlocked ? `Unlocking in ${left}s...` : ready ? "Download File Now" : "Preparing file…"}
           </Button>
         )}
+
+        {/* Sponsor link only; the real download stays the button above. */}
+        <AdsterraSmartlink className="mx-auto block text-center text-xs text-muted-foreground underline-offset-4 hover:text-teal hover:underline" />
       </DialogContent>
     </Dialog>
   );

@@ -1,12 +1,12 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link, createFileRoute, notFound } from "@tanstack/react-router";
 import { ChevronLeft, Share2, Upload } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import bg from "@/assets/bg-study.jpg.asset.json";
+import { AdsterraAd } from "@/components/AdsterraAd";
 import { ContributeDialog } from "@/components/vault/ContributeDialog";
 import { PageError, PageShell } from "@/components/vault/PageShell";
-import { PromoSlot } from "@/components/vault/PromoSlot";
 import {
   ComposerCredit,
   Markdown,
@@ -263,8 +263,8 @@ function SubjectHub() {
         {tab === "cheatsheet" && <CheatsheetTab items={of("cheatsheet")} subject={ref} filtered={filterActive} />}
       </div>
 
-      <div className="mt-6">
-        <PromoSlot />
+      <div className="mt-6 flex justify-center">
+        <AdsterraAd unit="banner-320x50" />
       </div>
 
       <ContributeDialog open={contributeOpen} onOpenChange={setContributeOpen} defaultSubjectId={subject.id} />
@@ -281,20 +281,24 @@ function NotesTab({ items, subject, filtered = false }: TabProps) {
       {["All Units", "Unit 1", "Unit 2", "Unit 3", "Unit 4", "Unit 5"].map((unit) => {
         const unitItems = items.filter((r) => (formatUnit(r.unit) ?? "Unit 1") === unit);
         return (
-          <section key={unit} className="grid gap-2">
-            <h2 className="text-sm font-bold tracking-wide text-primary">{unit.toUpperCase()}</h2>
-            {unitItems.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">
-                No notes for this unit yet.
-              </p>
-            ) : (
-              <div className="grid gap-3 md:grid-cols-2">
-                {unitItems.map((r) => (
-                  <ResourceCard key={r.id} r={r} subject={subject} />
-                ))}
-              </div>
-            )}
-          </section>
+          <Fragment key={unit}>
+            <section className="grid gap-2">
+              <h2 className="text-sm font-bold tracking-wide text-primary">{unit.toUpperCase()}</h2>
+              {unitItems.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-border px-4 py-3 text-sm text-muted-foreground">
+                  No notes for this unit yet.
+                </p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {unitItems.map((r) => (
+                    <ResourceCard key={r.id} r={r} subject={subject} />
+                  ))}
+                </div>
+              )}
+            </section>
+            {/* Native banner sits between the unit lists, never over the content. */}
+            {unit === "Unit 2" && <AdsterraAd unit="native" className="my-2" />}
+          </Fragment>
         );
       })}
     </>

@@ -4,6 +4,7 @@ import { Award, Banknote, Crown, ExternalLink, Upload } from "lucide-react";
 import { useState } from "react";
 
 import bg from "@/assets/bg-contributors.jpg.asset.json";
+import { AdsterraAd } from "@/components/AdsterraAd";
 import { ContributeDialog } from "@/components/vault/ContributeDialog";
 import { PageError, PageShell } from "@/components/vault/PageShell";
 import { Tag, cardClass } from "@/components/vault/ui";
@@ -132,6 +133,10 @@ function Contributors() {
             ))}
           </ol>
         )}
+      </div>
+
+      <div className="mt-6 flex justify-center">
+        <AdsterraAd unit="banner-320x50" />
       </div>
 
       <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && void navigate({ to: ".", search: {}, resetScroll: false })}>
