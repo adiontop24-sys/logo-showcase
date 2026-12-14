@@ -5,7 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 
 /** Typed aliases resolve to the moderator's Supabase email. Matched case-insensitively. */
 const MODERATOR_ALIASES: Record<string, string> = {
-  kat: "adityanegi076@gmail.com",
+  kat: "adiontop24@gmail.com",
 };
 
 /** Marks the browser as having unlocked the moderator panel. */
