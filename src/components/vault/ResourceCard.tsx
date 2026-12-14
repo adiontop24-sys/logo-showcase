@@ -12,7 +12,9 @@ import {
   formatFileSize,
   formatUnit,
   getFileUrl,
+  isImageResource,
   prepareDownload,
+  resourceFileExt,
   safeUrl,
   whatsappShareUrl,
   yearLabel,
@@ -20,6 +22,7 @@ import {
 } from "@/lib/vaultStore";
 
 import { AdGateModal, type GateSource } from "./AdGateModal";
+import { FilePreview } from "./FilePreview";
 import { Markdown } from "./Markdown";
 
 export { Markdown };
@@ -73,7 +76,7 @@ export function ResourceBadges({ r }: { r: Resource }) {
 export function ResourceActions({
   r,
   subject,
-  downloadLabel = "Download PDF",
+  downloadLabel,
   prominent = false,
   hideView = false,
 }: {
@@ -85,16 +88,18 @@ export function ResourceActions({
 }) {
   const [open, setOpen] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
-  /** Where the PDF lives, kept for the "open in new tab" fallback. */
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  /** The same PDF as an in-memory application/pdf object URL the browser renders inline. */
+  /** Where the file lives, kept for the "open in new tab" fallback. */
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  /** A stored PDF re-wrapped as an application/pdf object URL the browser renders inline. */
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const blobRef = useRef<string | null>(null);
   const link = safeUrl(r.external_url);
   const fullTitle = `${subject.name} — ${r.title}`;
   const fileName = `${subject.name} - ${r.title}`;
-  const effectiveDownloadLabel = r.file_path ? downloadLabel : "Download";
+  const isImage = isImageResource(r);
+  const fileExt = resourceFileExt(r);
+  const effectiveDownloadLabel = r.file_path ? (downloadLabel ?? (isImage ? "Download Image" : "Download PDF")) : "Download";
 
   // Swap the held object URL, releasing the previous one so it can't leak.
   const putBlob = (url: string | null) => {
@@ -112,13 +117,15 @@ export function ResourceActions({
 
   const view = async () => {
     setOpen(true);
-    if (blobUrl || pdfUrl) return;
+    if (blobUrl || previewUrl) return;
     setFailed(false);
     let resolved = false;
     try {
       const url = getFileUrl(r);
-      setPdfUrl(url);
+      setPreviewUrl(url);
       resolved = true;
+      // Images render straight from the stored URL, so no blob re-wrap is needed.
+      if (isImage) return;
       // Read the bytes and re-wrap them as application/pdf so the browser
       // renders the file inline instead of stalling or downloading it.
       const res = await fetch(url);
@@ -132,7 +139,7 @@ export function ResourceActions({
   };
 
   const source: GateSource | null = r.file_path || link
-    ? { kind: "file", load: () => prepareDownload(r, fileName) }
+    ? { kind: "file", load: () => prepareDownload(r, fileName), ext: fileExt }
     : r.content_md
       ? { kind: "sheet", markdown: r.content_md, credit: `Composed by ${r.composer_name} · GBP Vault` }
       : null;
@@ -142,10 +149,10 @@ export function ResourceActions({
     setGateOpen(true);
   };
   // Prefer the in-memory copy; fall back to the raw URL while it's still loading.
-  const inlineSrc = blobUrl
+  const pdfSrc = blobUrl
     ? `${blobUrl}#toolbar=1&navpanes=0`
-    : pdfUrl
-      ? `${pdfUrl}#toolbar=1&navpanes=0`
+    : previewUrl
+      ? `${previewUrl}#toolbar=1&navpanes=0`
       : null;
 
   return (
@@ -211,22 +218,35 @@ export function ResourceActions({
             <Metadata label="Contributor" value={r.composer_name || null} />
             <Metadata label="File Size" value={formatFileSize(r.file_size_bytes)} />
           </dl>
-          {inlineSrc ? (
+          {isImage && previewUrl ? (
             <div className="grid gap-2">
-              <iframe
-                src={inlineSrc}
-                className="w-full h-[65vh] rounded-lg border border-white/10 bg-white"
-                title={r.title}
-              />
-              {pdfUrl && (
-                <a href={pdfUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-teal hover:underline">
+              <FilePreview src={previewUrl} title={r.title} isImage />
+              <a
+                href={previewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-sm text-teal hover:underline"
+              >
+                Open image in New Tab
+              </a>
+            </div>
+          ) : pdfSrc ? (
+            <div className="grid gap-2">
+              <FilePreview src={pdfSrc} title={r.title} isImage={false} />
+              {previewUrl && (
+                <a
+                  href={previewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm text-teal hover:underline"
+                >
                   Open PDF in New Tab
                 </a>
               )}
             </div>
           ) : r.file_path || link ? (
             <p className="text-sm text-muted-foreground">
-              {failed ? "This PDF couldn't be shown here. Open it in a new tab instead." : "Opening PDF preview…"}
+              {failed ? "This file couldn't be shown here. Open it in a new tab instead." : "Opening preview…"}
             </p>
           ) : r.content_md ? (
             <Markdown>{r.content_md}</Markdown>

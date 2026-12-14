@@ -12,9 +12,9 @@ import { Markdown } from "./Markdown";
 export const AD_WAIT_SECONDS = 30;
 
 export type GateSource =
-  /** A stored PDF: fetched while the visitor waits, so the final click downloads at once. */
-  | { kind: "file"; load: () => Promise<PreparedFile> }
-  /** A written resource with no PDF yet: saved as a formatted, printable page. */
+  /** A stored file: fetched while the visitor waits, so the final click downloads at once. */
+  | { kind: "file"; load: () => Promise<PreparedFile>; ext: string }
+  /** A written resource with no file yet: saved as a formatted, printable page. */
   | { kind: "sheet"; markdown: string; credit: string };
 
 export function AdGateModal({
@@ -64,7 +64,7 @@ export function AdGateModal({
       const html = buildSheetHtml(title, source.credit, sheetRef.current?.innerHTML ?? "");
       void deliverFile(new Blob([html], { type: "text/html;charset=utf-8" }), `${safeFileName(fileName)}.html`);
     } else if (file?.blob) {
-      void deliverFile(file.blob, `${safeFileName(fileName)}.pdf`);
+      void deliverFile(file.blob, `${safeFileName(fileName)}${source.ext}`);
     } else if (file?.url) {
       window.location.assign(file.url);
     }

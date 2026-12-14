@@ -408,16 +408,57 @@ export const adsQuery = () => queryOptions({ queryKey: ["settings", "ads"], quer
 
 /* ---------- Files ---------- */
 
-function isPdf(file: File): boolean {
-  return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+/** Every upload the site accepts: a PDF or a common image. */
+const ALLOWED_FILE_MIME = ["application/pdf", "image/png", "image/jpeg", "image/webp"];
+const MIME_BY_EXT: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+};
+const IMAGE_EXTS = [".png", ".jpg", ".webp"];
+
+/** The stored extension for a path or URL, normalised (JPEG becomes .jpg). Empty when unknown. */
+function pathExtension(path: string): string {
+  const clean = path.split(/[?#]/)[0]?.toLowerCase() ?? "";
+  const match = /\.(pdf|png|jpe?g|webp)$/.exec(clean);
+  if (!match) return "";
+  return match[1] === "jpeg" ? ".jpg" : `.${match[1]}`;
+}
+
+/** The extension to store an upload under, from its name first, then its type. */
+function fileExtension(file: File): string {
+  const fromName = pathExtension(file.name);
+  if (fromName) return fromName;
+  const fromType = Object.entries(MIME_BY_EXT).find(([, mime]) => mime === file.type)?.[0];
+  return fromType ?? ".pdf";
+}
+
+/** The MIME type to send to Storage: the browser's when allowed, else derived from the extension. */
+function fileContentType(file: File): string {
+  return ALLOWED_FILE_MIME.includes(file.type) ? file.type : (MIME_BY_EXT[fileExtension(file)] ?? "application/pdf");
+}
+
+function isAllowedFile(file: File): boolean {
+  return ALLOWED_FILE_MIME.includes(file.type) || /\.(pdf|png|jpe?g|webp)$/i.test(file.name);
 }
 
 function checkFile(file: File, maxBytes: number): void {
-  if (!isPdf(file)) throw new Error("Please choose a PDF file.");
-  if (file.size > maxBytes) throw new Error(`That PDF is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
+  if (!isAllowedFile(file)) throw new Error("Please choose a PDF or an image (PNG, JPG or WEBP).");
+  if (file.size > maxBytes) throw new Error(`That file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
 }
 
 type FileRef = Pick<Resource, "external_url" | "file_bucket" | "file_path">;
+
+/** The extension a stored resource is served under, so downloads keep their real format. */
+export function resourceFileExt(r: Pick<Resource, "external_url" | "file_path">): string {
+  return pathExtension(r.file_path ?? "") || pathExtension(safeUrl(r.external_url) ?? "") || ".pdf";
+}
+
+/** Whether a resource points at an image, so it previews as one instead of in a PDF viewer. */
+export function isImageResource(r: Pick<Resource, "external_url" | "file_path">): boolean {
+  return IMAGE_EXTS.includes(pathExtension(r.file_path ?? "") || pathExtension(safeUrl(r.external_url) ?? ""));
+}
 
 /**
  * A link the browser can open straight away: an external link when the resource
@@ -436,14 +477,16 @@ export function getFileUrl(r: FileRef, downloadName?: string): string {
   return data.publicUrl;
 }
 
-/** Fetches a stored PDF for the final download click; falls back to a download link if the bytes can't be read. */
+/** Fetches a stored file for the final download click; falls back to a download link if the bytes can't be read. */
 export async function prepareDownload(r: FileRef, fileName: string): Promise<PreparedFile> {
-  const url = getFileUrl(r, `${safeFileName(fileName)}.pdf`);
+  const ext = resourceFileExt(r);
+  const url = getFileUrl(r, `${safeFileName(fileName)}${ext}`);
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(String(res.status));
     const bytes = await res.blob();
-    return { blob: new Blob([bytes], { type: "application/pdf" }) };
+    const contentType = res.headers.get("content-type") ?? MIME_BY_EXT[ext] ?? "application/octet-stream";
+    return { blob: new Blob([bytes], { type: contentType }) };
   } catch {
     return { url };
   }
@@ -531,15 +574,15 @@ export async function publishResource(input: {
   }
   if (!fields.composer_name) throw new Error("Enter the composer's name.");
   const markdown = input.markdown.trim();
-  if (!input.file && !markdown) throw new Error("Attach a PDF or write the content.");
+  if (!input.file && !markdown) throw new Error("Attach a file or write the content.");
   let filePath: string | null = null;
   if (input.file) {
     checkFile(input.file, MODERATOR_MAX_FILE_BYTES);
-    filePath = `${input.subjectId}/${crypto.randomUUID()}.pdf`;
+    filePath = `${input.subjectId}/${crypto.randomUUID()}${fileExtension(input.file)}`;
     const { error } = await supabase.storage
       .from("resources")
-      .upload(filePath, input.file, { contentType: "application/pdf" });
-    if (error) throw new Error("Could not upload the PDF. Please try again.");
+      .upload(filePath, input.file, { contentType: fileContentType(input.file) });
+    if (error) throw new Error("Could not upload the file. Please try again.");
   }
   const { error } = await supabase.from("resources").insert({
     ...fields,
@@ -620,11 +663,11 @@ export async function submitForReview(input: {
   // A proposed subject is created first, so the upload can point at its new id.
   const subjectId = input.newSubject ? await proposeSubject(input.newSubject) : (input.subjectId ?? "").trim();
   if (!subjectId) throw new Error("Choose a subject.");
-  const filePath = `${subjectId}/${crypto.randomUUID()}.pdf`;
+  const filePath = `${subjectId}/${crypto.randomUUID()}${fileExtension(input.file)}`;
   const { error: uploadError } = await supabase.storage
     .from(SUBMISSION_BUCKET)
-    .upload(filePath, input.file, { contentType: "application/pdf" });
-  if (uploadError) throw new Error("Could not upload the PDF. Please try again.");
+    .upload(filePath, input.file, { contentType: fileContentType(input.file) });
+  if (uploadError) throw new Error("Could not upload the file. Please try again.");
   // No .select(): guests are not allowed to read pending rows back.
   const { error } = await supabase.from("resources").insert({
     ...fields,
@@ -677,12 +720,13 @@ export async function approveResource(input: {
     const { data: blob, error: downloadError } = await supabase.storage
       .from(SUBMISSION_BUCKET)
       .download(input.resource.file_path);
-    if (downloadError || !blob) throw new Error("Could not read the submitted PDF.");
-    const destination = `${input.subjectId}/${crypto.randomUUID()}.pdf`;
+    if (downloadError || !blob) throw new Error("Could not read the submitted file.");
+    const ext = pathExtension(input.resource.file_path) || ".pdf";
+    const destination = `${input.subjectId}/${crypto.randomUUID()}${ext}`;
     const { error: uploadError } = await supabase.storage
       .from(PUBLISHED_BUCKET)
-      .upload(destination, blob, { contentType: "application/pdf" });
-    if (uploadError) throw new Error("Could not publish the PDF. Please try again.");
+      .upload(destination, blob, { contentType: MIME_BY_EXT[ext] ?? "application/pdf" });
+    if (uploadError) throw new Error("Could not publish the file. Please try again.");
     filePath = destination;
   }
   const { error } = await supabase

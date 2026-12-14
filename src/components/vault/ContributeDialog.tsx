@@ -85,7 +85,7 @@ export function ContributeDialog({
 
   const submit = useMutation({
     mutationFn: async () => {
-      if (!file) throw new Error("Attach a PDF to contribute.");
+      if (!file) throw new Error("Attach a file to contribute.");
       if (isNewSubject) {
         if (!newName.trim()) throw new Error("Enter the new subject name.");
         await submitForReview({ newSubject: { name: newName, code: newCode, branch, year }, draft, file });
@@ -292,11 +292,11 @@ export function ContributeDialog({
               />
               <span>Has Solutions / Answer Key</span>
             </label>
-            <Field label={`PDF file (max ${maxMb} MB)`}>
+            <Field label={`File (PDF or Image: PNG/JPG) (max ${maxMb} MB)`}>
               <input
                 key={fileKey}
                 type="file"
-                accept="application/pdf,.pdf"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
                 required
                 className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}

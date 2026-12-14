@@ -20,6 +20,7 @@ import {
   emptyDraft,
   formatFileSize,
   getFileUrl,
+  isImageResource,
   moderatorResourcesQuery,
   pendingPreviewUrl,
   pendingResourcesQuery,
@@ -39,6 +40,7 @@ import {
 
 import { ResourceBadges } from "./ResourceCard";
 import { ResourceFields } from "./ResourceFields";
+import { FilePreview } from "./FilePreview";
 import { Field, Tag, cardClass, inputClass, pillClass } from "./ui";
 
 const NEW_SUBJECT = "__new";
@@ -235,18 +237,18 @@ export function Uploader() {
       <div className="grid gap-3">
         <div className="flex gap-2">
           <Button type="button" size="sm" variant={mode === "pdf" ? "default" : "outline"} onClick={() => setMode("pdf")}>
-            Upload PDF
+            Upload file
           </Button>
           <Button type="button" size="sm" variant={mode === "text" ? "default" : "outline"} onClick={() => setMode("text")}>
             Write content
           </Button>
         </div>
         {mode === "pdf" ? (
-          <Field label="PDF file (max 20 MB)">
+          <Field label="File (PDF or Image: PNG/JPG) (max 20 MB)">
             <input
               key={fileKey}
               type="file"
-              accept="application/pdf,.pdf"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
               className="text-sm text-muted-foreground file:mr-3 file:rounded-md file:border-0 file:bg-secondary file:px-3 file:py-2 file:text-sm file:text-foreground"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
@@ -365,7 +367,7 @@ function ResourceRow({ r }: { r: ModeratorResource }) {
         {r.file_path && (
           <Button size="sm" variant="secondary" onClick={preview}>
             <Eye />
-            Preview PDF
+            Preview
           </Button>
         )}
         {link && (
@@ -477,6 +479,8 @@ export function Manage() {
 
 function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => void }) {
   const refresh = useRefresh();
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const reject = useMutation({
     mutationFn: () => rejectResource(r),
     onSuccess: async () => {
@@ -488,13 +492,12 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
 
   const preview = async () => {
     if (!r.file_path) return;
-    const tab = window.open("", "_blank");
+    setPreviewOpen(true);
+    setPreviewUrl(null);
     try {
-      const url = await pendingPreviewUrl(r.file_path);
-      if (tab) tab.location.href = url;
-      else window.open(url, "_blank");
+      setPreviewUrl(await pendingPreviewUrl(r.file_path));
     } catch (e) {
-      tab?.close();
+      setPreviewOpen(false);
       toast.error(errText(e));
     }
   };
@@ -522,7 +525,7 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
         {r.file_path && (
           <Button size="sm" variant="secondary" onClick={preview}>
             <Eye />
-            Preview PDF
+            Preview
           </Button>
         )}
         <Button size="sm" onClick={onApprove}>
@@ -539,6 +542,25 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
           Reject
         </Button>
       </div>
+      <Dialog
+        open={previewOpen}
+        onOpenChange={(open) => {
+          setPreviewOpen(open);
+          if (!open) setPreviewUrl(null);
+        }}
+      >
+        <DialogContent className="max-h-[94vh] overflow-y-auto sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>{r.title}</DialogTitle>
+            <DialogDescription>Preview the submitted file before approving.</DialogDescription>
+          </DialogHeader>
+          {previewUrl ? (
+            <FilePreview src={previewUrl} title={r.title} isImage={isImageResource(r)} />
+          ) : (
+            <p className="text-sm text-muted-foreground">Preparing preview…</p>
+          )}
+        </DialogContent>
+      </Dialog>
     </li>
   );
 }
@@ -563,7 +585,7 @@ function ApproveDialog({ resource, onClose }: { resource: PendingResource; onClo
         <DialogHeader>
           <DialogTitle>Approve &amp; publish</DialogTitle>
           <DialogDescription>
-            Tweak the details if needed, then publish. The PDF is moved into the public library.
+            Tweak the details if needed, then publish. The file is moved into the public library.
           </DialogDescription>
         </DialogHeader>
         <form
