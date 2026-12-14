@@ -39,7 +39,7 @@ export const RESOURCE_TYPES: { key: ResourceType; label: string; plural: string 
 
 export const PYQ_YEARS = [2026, 2025, 2024, 2023, 2022];
 export const EXAM_SESSION_PRESETS = ["2026-27", "2025-26", "2024-25", "2023-24", "Odd Sem", "Even Sem"] as const;
-export const EXAM_TYPE_PRESETS = ["End-Sem", "Mid-Sem", "CT-1", "CT-2", "Lab/Viva"] as const;
+export const EXAM_TYPE_PRESETS = ["End-Sem", "Mid-Sem", "CT-1", "CT-2", "Syllabus"] as const;
 export const UNIT_PRESETS = ["All Units", "Unit 1", "Unit 2", "Unit 3", "Unit 4", "Unit 5"] as const;
 export const FREQUENCY_TAGS = ["🔥 Repeated 3x", "🔥 Repeated 2x", "High Weightage"];
 export const ASSIGNMENT_LABELS = ["Assignment 1", "Assignment 2", "Assignment 3", "Tutorial/Lab"];
@@ -85,6 +85,8 @@ export function formatExamType(value: string | null | undefined): string | null 
   if (!value) return null;
   if (value === "CT") return "Mid-Sem";
   if (value === "Sem") return "End-Sem";
+  // Legacy rows stored the lab/viva exam type under its old label.
+  if (value.trim().toLowerCase() === "lab/viva" || value.trim().toLowerCase() === "lab / viva") return "Syllabus";
   return value;
 }
 
