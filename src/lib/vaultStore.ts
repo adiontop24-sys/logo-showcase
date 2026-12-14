@@ -558,15 +558,21 @@ export async function deleteSubject(id: string): Promise<void> {
   const { data: files } = await supabase.from("resources").select("file_bucket, file_path").eq("subject_id", id);
   const { error } = await supabase.from("subjects").delete().eq("id", id);
   fail(error);
-  for (const f of files ?? []) if (f.file_path) await supabase.storage.from(f.file_bucket).remove([f.file_path]);
+  // A file shared by a multi-branch upload is only removed once nothing else uses it.
+  for (const f of await unsharedFiles(files ?? [])) {
+    await supabase.storage.from(f.file_bucket).remove([f.file_path]);
+  }
 }
 
 export async function publishResource(input: {
-  subjectId: string;
+  /** Every subject this upload should appear under; the file is stored once. */
+  subjectIds: string[];
   draft: ResourceDraft;
   file: File | null;
   markdown: string;
 }): Promise<void> {
+  const subjectIds = [...new Set(input.subjectIds)].filter(Boolean);
+  if (subjectIds.length === 0) throw new Error("Choose a subject.");
   const fields = toResourceFields(input.draft);
   if (input.draft.type === "pyq") {
     if (!input.draft.session.trim()) throw new Error("Add an exam session/year for this PYQ.");
@@ -578,21 +584,23 @@ export async function publishResource(input: {
   let filePath: string | null = null;
   if (input.file) {
     checkFile(input.file, MODERATOR_MAX_FILE_BYTES);
-    filePath = `${input.subjectId}/${crypto.randomUUID()}${fileExtension(input.file)}`;
+    filePath = `${subjectIds[0]}/${crypto.randomUUID()}${fileExtension(input.file)}`;
     const { error } = await supabase.storage
       .from("resources")
       .upload(filePath, input.file, { contentType: fileContentType(input.file) });
     if (error) throw new Error("Could not upload the file. Please try again.");
   }
-  const { error } = await supabase.from("resources").insert({
-    ...fields,
-    file_size_bytes: input.file?.size ?? fields.file_size_bytes,
-    subject_id: input.subjectId,
-    content_md: input.file ? null : markdown,
-    file_bucket: "resources",
-    file_path: filePath,
-    status: "approved",
-  });
+  const { error } = await supabase.from("resources").insert(
+    subjectIds.map((subject_id) => ({
+      ...fields,
+      file_size_bytes: input.file?.size ?? fields.file_size_bytes,
+      subject_id,
+      content_md: input.file ? null : markdown,
+      file_bucket: "resources",
+      file_path: filePath,
+      status: "approved" as const,
+    })),
+  );
   fail(error);
 }
 
@@ -610,7 +618,15 @@ export async function updateResource(id: string, subjectId: string, draft: Resou
 export async function deleteResource(r: Pick<Resource, "id" | "file_bucket" | "file_path">): Promise<void> {
   const { error } = await supabase.from("resources").delete().eq("id", r.id);
   fail(error);
-  if (r.file_path) await supabase.storage.from(r.file_bucket || "resources").remove([r.file_path]);
+  if (!r.file_path) return;
+  const bucket = r.file_bucket || "resources";
+  const { count } = await supabase
+    .from("resources")
+    .select("id", { count: "exact", head: true })
+    .eq("file_bucket", bucket)
+    .eq("file_path", r.file_path);
+  // A file shared by a multi-branch upload is only removed once nothing else uses it.
+  if ((count ?? 0) === 0) await supabase.storage.from(bucket).remove([r.file_path]);
 }
 
 export async function setAdsEnabled(enabled: boolean): Promise<void> {
@@ -618,18 +634,52 @@ export async function setAdsEnabled(enabled: boolean): Promise<void> {
   fail(error);
 }
 
+/** Narrows stored files down to the ones no resource row points at any more. */
+async function unsharedFiles(files: { file_bucket: string; file_path: string | null }[]) {
+  const keep: { file_bucket: string; file_path: string }[] = [];
+  const seen = new Set<string>();
+  for (const f of files) {
+    if (!f.file_path) continue;
+    const key = `${f.file_bucket}:${f.file_path}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const { count } = await supabase
+      .from("resources")
+      .select("id", { count: "exact", head: true })
+      .eq("file_bucket", f.file_bucket)
+      .eq("file_path", f.file_path);
+    if ((count ?? 0) === 0) keep.push({ file_bucket: f.file_bucket, file_path: f.file_path });
+  }
+  return keep;
+}
+
 /* ---------- Student contributions (pending until a moderator publishes them) ---------- */
 
 /**
- * A student proposes a brand-new subject with their upload. It is inserted as
- * `status = 'pending'` and stays hidden from the public until a moderator
- * approves it. The id is generated here because guests cannot read a pending
- * row back (the public select policy only exposes approved subjects).
+ * The subject id for a branch/year/name, creating a `status = 'pending'` row
+ * when none exists yet. Guests cannot read pending rows back (the public select
+ * policy only exposes approved subjects), so a brand-new row gets its id here.
+ * Used to fan a shared upload out to several branches without duplicating files.
  */
-export async function proposeSubject(input: { name: string; code: string; branch: string; year: number }): Promise<string> {
+export async function resolveSubject(input: {
+  name: string;
+  code: string;
+  branch: string;
+  year: number;
+}): Promise<string> {
   const name = input.name.trim();
   if (!name) throw new Error("Enter the subject name.");
   if (!BRANCHES.some((b) => b.key === input.branch)) throw new Error("Choose a branch.");
+  const { data: existing, error: findError } = await supabase
+    .from("subjects")
+    .select("id")
+    .contains("branches", [input.branch])
+    .eq("year", input.year)
+    .ilike("name", name)
+    .limit(1);
+  if (findError) throw new Error(findError.message);
+  const first = existing?.[0];
+  if (first) return first.id;
   const id = crypto.randomUUID();
   const { error } = await supabase.from("subjects").insert({
     id,
@@ -648,11 +698,21 @@ export async function proposeSubject(input: { name: string; code: string; branch
   return id;
 }
 
-/** A visitor's contribution: PDF to the inbox bucket, row waiting as `status = 'pending'`. */
+/**
+ * A visitor's contribution. The file is uploaded once, then one `pending`
+ * resource row is written per branch (so a shared paper like Engineering
+ * Mathematics lands under each branch's own subject, all pointing at the same
+ * stored file). Each subject is found by name or proposed as `pending`.
+ */
 export async function submitForReview(input: {
+  /** An existing subject chosen for the primary branch. */
   subjectId?: string;
-  /** Set instead of `subjectId` to propose a brand-new subject along with the upload. */
-  newSubject?: { name: string; code: string; branch: string; year: number };
+  /** The subject's name and code, reused to find/create the same subject per branch. */
+  subjectName: string;
+  subjectCode: string;
+  /** Every branch this upload applies to (the primary branch first). */
+  branches: string[];
+  year: number;
   draft: ResourceDraft;
   file: File;
 }): Promise<void> {
@@ -660,31 +720,46 @@ export async function submitForReview(input: {
   if (!input.draft.title.trim()) throw new Error("Give your upload a title.");
   if (!fields.composer_name) throw new Error("Add your name so we can credit you.");
   checkFile(input.file, SUBMISSION_MAX_FILE_BYTES);
-  // A proposed subject is created first, so the upload can point at its new id.
-  const subjectId = input.newSubject ? await proposeSubject(input.newSubject) : (input.subjectId ?? "").trim();
-  if (!subjectId) throw new Error("Choose a subject.");
-  const filePath = `${subjectId}/${crypto.randomUUID()}${fileExtension(input.file)}`;
+  const name = input.subjectName.trim();
+  if (!name) throw new Error("Choose a subject.");
+  const branches = [...new Set(input.branches)].filter((b) => BRANCHES.some((x) => x.key === b));
+  if (branches.length === 0) throw new Error("Choose a branch.");
+
+  // Resolve every branch's subject first, so a failure happens before any upload.
+  const subjectIds: string[] = [];
+  const chosen = input.subjectId?.trim();
+  if (chosen) subjectIds.push(chosen);
+  for (const branch of branches) {
+    if (chosen && branch === branches[0]) continue;
+    subjectIds.push(await resolveSubject({ name, code: input.subjectCode, branch, year: input.year }));
+  }
+  const targets = [...new Set(subjectIds)];
+  if (targets.length === 0) throw new Error("Choose a subject.");
+
+  const filePath = `${targets[0]}/${crypto.randomUUID()}${fileExtension(input.file)}`;
   const { error: uploadError } = await supabase.storage
     .from(SUBMISSION_BUCKET)
     .upload(filePath, input.file, { contentType: fileContentType(input.file) });
   if (uploadError) throw new Error("Could not upload the file. Please try again.");
   // No .select(): guests are not allowed to read pending rows back.
-  const { error } = await supabase.from("resources").insert({
-    ...fields,
-    file_size_bytes: input.file.size,
-    subject_id: subjectId,
-    content_md: null,
-    file_bucket: SUBMISSION_BUCKET,
-    file_path: filePath,
-    status: "pending",
-  });
+  const { error } = await supabase.from("resources").insert(
+    targets.map((subject_id) => ({
+      ...fields,
+      file_size_bytes: input.file.size,
+      subject_id,
+      content_md: null,
+      file_bucket: SUBMISSION_BUCKET,
+      file_path: filePath,
+      status: "pending" as const,
+    })),
+  );
   fail(error);
 }
 
 export async function fetchPendingResources() {
   const { data, error } = await supabase
     .from("resources")
-    .select("*, subjects(slug, name, branches, year, status)")
+    .select("*, subjects(slug, name, code, branches, year, status)")
     .eq("status", "pending")
     .order("created_at", { ascending: false })
     .limit(500);
@@ -692,6 +767,44 @@ export async function fetchPendingResources() {
   return data ?? [];
 }
 export type PendingResource = Awaited<ReturnType<typeof fetchPendingResources>>[number];
+
+/**
+ * One contribution, which may be fanned out to several branch subjects. Rows
+ * written together share a `file_path`, so that is the grouping key (a lone row
+ * with no file groups by its own id).
+ */
+export type PendingGroup = {
+  key: string;
+  primary: PendingResource;
+  rows: PendingResource[];
+  branches: string[];
+};
+
+export function groupPendingRows(rows: PendingResource[]): PendingGroup[] {
+  const map = new Map<string, PendingResource[]>();
+  for (const row of rows) {
+    const key = row.file_path ?? row.id;
+    const list = map.get(key);
+    if (list) list.push(row);
+    else map.set(key, [row]);
+  }
+  return [...map.values()].flatMap((list) => {
+    const primary = list[0];
+    if (!primary) return [];
+    return [
+      {
+        key: primary.file_path ?? primary.id,
+        primary,
+        rows: list,
+        branches: [
+          ...new Set(
+            list.map((r) => r.subjects?.branches?.[0]).filter((b): b is string => Boolean(b)),
+          ),
+        ],
+      },
+    ];
+  });
+}
 
 export const pendingResourcesQuery = () =>
   queryOptions({ queryKey: ["moderator", "pending"], queryFn: fetchPendingResources });
@@ -703,11 +816,45 @@ export async function pendingPreviewUrl(filePath: string): Promise<string> {
   return data.signedUrl;
 }
 
-/** Publishes a pending contribution: moves the PDF into the public bucket, then marks it approved. */
-export async function approveResource(input: {
-  resource: Pick<Resource, "id" | "file_path">;
-  subjectId: string;
+/** Deletes a still-pending subject once nothing else points at it any more. */
+async function deleteLoneSubject(subjectId: string): Promise<void> {
+  const { data: subject } = await supabase.from("subjects").select("status").eq("id", subjectId).maybeSingle();
+  if (subject?.status !== "pending") return;
+  const { count } = await supabase
+    .from("resources")
+    .select("id", { count: "exact", head: true })
+    .eq("subject_id", subjectId)
+    .neq("status", "rejected");
+  if ((count ?? 0) === 0) {
+    const { error } = await supabase.from("subjects").delete().eq("id", subjectId);
+    if (error) throw new Error(error.message);
+  }
+}
+
+/** Copies a stored submission into the public bucket once and returns its new path. */
+async function publishToPublicBucket(sourcePath: string): Promise<string> {
+  const { data: blob, error: downloadError } = await supabase.storage.from(SUBMISSION_BUCKET).download(sourcePath);
+  if (downloadError || !blob) throw new Error("Could not read the submitted file.");
+  const ext = pathExtension(sourcePath) || ".pdf";
+  const destination = `shared/${crypto.randomUUID()}${ext}`;
+  const { error: uploadError } = await supabase.storage
+    .from(PUBLISHED_BUCKET)
+    .upload(destination, blob, { contentType: MIME_BY_EXT[ext] ?? "application/pdf" });
+  if (uploadError) throw new Error("Could not publish the file. Please try again.");
+  return destination;
+}
+
+/**
+ * Publishes a pending contribution. The moderator can adjust which branches it
+ * covers; each branch's own subject and resource row go live together, all
+ * pointing at the one copy of the file moved into the public bucket.
+ */
+export async function approvePendingGroup(input: {
+  rows: PendingResource[];
+  /** The branches the moderator wants this published under. */
+  branches: string[];
   draft: ResourceDraft;
+  year: number;
 }): Promise<void> {
   const fields = toResourceFields(input.draft);
   if (input.draft.type === "pyq") {
@@ -715,64 +862,79 @@ export async function approveResource(input: {
     if (!input.draft.exam_type.trim()) throw new Error("Choose an exam type for this PYQ.");
   }
   if (!fields.composer_name) throw new Error("Keep the contributor's name for credit.");
-  let filePath = input.resource.file_path;
-  if (input.resource.file_path) {
-    const { data: blob, error: downloadError } = await supabase.storage
-      .from(SUBMISSION_BUCKET)
-      .download(input.resource.file_path);
-    if (downloadError || !blob) throw new Error("Could not read the submitted file.");
-    const ext = pathExtension(input.resource.file_path) || ".pdf";
-    const destination = `${input.subjectId}/${crypto.randomUUID()}${ext}`;
-    const { error: uploadError } = await supabase.storage
-      .from(PUBLISHED_BUCKET)
-      .upload(destination, blob, { contentType: MIME_BY_EXT[ext] ?? "application/pdf" });
-    if (uploadError) throw new Error("Could not publish the file. Please try again.");
-    filePath = destination;
+  const valid = new Set(BRANCHES.map((b) => b.key as string));
+  const desired = [...new Set(input.branches)].filter((b) => valid.has(b));
+  if (desired.length === 0) throw new Error("Choose at least one branch to publish to.");
+  const representative = input.rows[0];
+  if (!representative) throw new Error("Nothing to publish.");
+  const name = representative.subjects?.name ?? "";
+  const code = representative.subjects?.code ?? "";
+  if (!name) throw new Error("This submission has no subject name.");
+
+  // One pending row per branch, keyed by that branch.
+  const byBranch = new Map<string, PendingResource>();
+  for (const row of input.rows) {
+    const key = row.subjects?.branches?.[0];
+    if (key && !byBranch.has(key)) byBranch.set(key, row);
   }
-  const { error } = await supabase
-    .from("resources")
-    .update({
-      ...fields,
-      subject_id: input.subjectId,
-      file_bucket: PUBLISHED_BUCKET,
-      file_path: filePath,
-      status: "approved",
-    })
-    .eq("id", input.resource.id);
-  if (error) {
-    // The copy landed but the row did not: drop the orphan before surfacing the error.
-    if (input.resource.file_path && filePath) await supabase.storage.from(PUBLISHED_BUCKET).remove([filePath]);
+
+  const publishedPath = representative.file_path ? await publishToPublicBucket(representative.file_path) : null;
+  const subjectIds = new Set<string>();
+  try {
+    for (const branch of desired) {
+      const existing = byBranch.get(branch);
+      const subjectId = existing?.subject_id ?? (await resolveSubject({ name, code, branch, year: input.year }));
+      subjectIds.add(subjectId);
+      const row = {
+        ...fields,
+        subject_id: subjectId,
+        file_bucket: PUBLISHED_BUCKET,
+        file_path: publishedPath,
+        file_size_bytes: representative.file_size_bytes ?? fields.file_size_bytes,
+        content_md: representative.file_path ? null : representative.content_md,
+        status: "approved" as const,
+      };
+      if (existing) {
+        const { error } = await supabase.from("resources").update(row).eq("id", existing.id);
+        if (error) throw new Error(error.message);
+      } else {
+        const { error } = await supabase.from("resources").insert(row);
+        if (error) throw new Error(error.message);
+      }
+    }
+    // Drop the rows for branches the moderator removed.
+    for (const [branch, row] of byBranch) {
+      if (desired.includes(branch)) continue;
+      const { error } = await supabase.from("resources").delete().eq("id", row.id);
+      if (error) throw new Error(error.message);
+      await deleteLoneSubject(row.subject_id);
+    }
+  } catch (e) {
+    // Nothing went live: drop the orphan copy before surfacing the error.
+    if (publishedPath) await supabase.storage.from(PUBLISHED_BUCKET).remove([publishedPath]);
+    throw e;
+  }
+
+  // Published successfully, so the inbox copy is no longer needed.
+  if (representative.file_path) await supabase.storage.from(SUBMISSION_BUCKET).remove([representative.file_path]);
+  // Any subject proposed with this upload goes live together with the file.
+  for (const subjectId of subjectIds) {
+    const { error } = await supabase.from("subjects").update({ status: "approved" }).eq("id", subjectId);
     fail(error);
   }
-  // Published successfully, so the inbox copy is no longer needed.
-  if (input.resource.file_path) await supabase.storage.from(SUBMISSION_BUCKET).remove([input.resource.file_path]);
-  // A subject proposed with this upload goes live together with the PDF.
-  const { error: subjectError } = await supabase.from("subjects").update({ status: "approved" }).eq("id", input.subjectId);
-  fail(subjectError);
 }
 
-/** Declines a pending contribution: drops the inbox file and marks the row rejected. */
-export async function rejectResource(
-  resource: Pick<Resource, "id" | "file_path" | "subject_id">,
-): Promise<void> {
-  const { error } = await supabase.from("resources").update({ status: "rejected" }).eq("id", resource.id);
+/** Declines a pending contribution: drops the inbox file and marks every linked row rejected. */
+export async function rejectPendingGroup(rows: PendingResource[]): Promise<void> {
+  const ids = rows.map((r) => r.id);
+  if (ids.length === 0) return;
+  const { error } = await supabase.from("resources").update({ status: "rejected" }).in("id", ids);
   fail(error);
-  if (resource.file_path) await supabase.storage.from(SUBMISSION_BUCKET).remove([resource.file_path]);
-  // If this upload came with a brand-new subject that has nothing else on it,
-  // drop that still-pending subject too so it never lingers.
-  const { data: subject } = await supabase
-    .from("subjects")
-    .select("status")
-    .eq("id", resource.subject_id)
-    .maybeSingle();
-  if (subject?.status !== "pending") return;
-  const { count } = await supabase
-    .from("resources")
-    .select("id", { count: "exact", head: true })
-    .eq("subject_id", resource.subject_id)
-    .neq("status", "rejected");
-  if ((count ?? 0) === 0) {
-    const { error: subjectError } = await supabase.from("subjects").delete().eq("id", resource.subject_id);
-    if (subjectError) throw new Error(subjectError.message);
+  const filePath = rows.find((r) => r.file_path)?.file_path ?? null;
+  if (filePath) await supabase.storage.from(SUBMISSION_BUCKET).remove([filePath]);
+  // If this upload came with brand-new subjects that have nothing else on them,
+  // drop those still-pending subjects too so they never linger.
+  for (const subjectId of new Set(rows.map((r) => r.subject_id))) {
+    await deleteLoneSubject(subjectId);
   }
 }

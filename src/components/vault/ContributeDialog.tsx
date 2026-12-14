@@ -64,6 +64,7 @@ export function ContributeDialog({
   const [branch, setBranch] = useState(presetBranch);
   const [year, setYear] = useState(presetYear);
   const [subjectId, setSubjectId] = useState(defaultSubjectId ?? "");
+  const [extraBranches, setExtraBranches] = useState<string[]>([]);
   const [newName, setNewName] = useState("");
   const [newCode, setNewCode] = useState("");
   const [draft, setDraft] = useState<ResourceDraft>(emptyDraft);
@@ -72,11 +73,16 @@ export function ContributeDialog({
   const patch = (next: Partial<ResourceDraft>) => setDraft((d) => ({ ...d, ...next }));
 
   const isNewSubject = subjectId === NEW_SUBJECT;
+  /** Every other branch, for the "also applies to" pills (the primary is excluded). */
+  const otherBranches = BRANCHES.filter((b) => b.key !== branch);
+  const toggleExtraBranch = (key: string) =>
+    setExtraBranches((list) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]));
 
   // Opening the dialog resets it: pin the subject's course when opened from a
   // subject page, otherwise fall back to the active branch/year.
   useEffect(() => {
     if (!open) return;
+    setExtraBranches([]);
     const preset = defaultSubjectId ? subjects.find((s) => s.id === defaultSubjectId) : undefined;
     if (preset) {
       setSubjectId(preset.id);
@@ -98,17 +104,19 @@ export function ContributeDialog({
   const submit = useMutation({
     mutationFn: async () => {
       if (!file) throw new Error("Attach a file to contribute.");
-      if (isNewSubject) {
-        if (!newName.trim()) throw new Error("Enter the new subject name.");
-        await submitForReview({
-          newSubject: { name: newName, code: newCode, branch, year },
-          draft,
-          file,
-        });
-      } else {
-        if (!subjectId) throw new Error("Choose a subject.");
-        await submitForReview({ subjectId, draft, file });
-      }
+      const chosen = isNewSubject ? undefined : subjects.find((s) => s.id === subjectId);
+      const name = isNewSubject ? newName : (chosen?.name ?? "");
+      const code = isNewSubject ? newCode : (chosen?.code ?? "");
+      if (!name.trim()) throw new Error(isNewSubject ? "Enter the new subject name." : "Choose a subject.");
+      await submitForReview({
+        ...(chosen ? { subjectId: chosen.id } : {}),
+        subjectName: name,
+        subjectCode: code,
+        branches: [branch, ...extraBranches],
+        year,
+        draft,
+        file,
+      });
     },
     onSuccess: () => {
       toast.success(CONTRIBUTION_RECEIVED);
@@ -116,6 +124,7 @@ export function ContributeDialog({
       setFileKey((k) => k + 1);
       setDraft(emptyDraft());
       setSubjectId("");
+      setExtraBranches([]);
       setNewName("");
       setNewCode("");
       onOpenChange(false);
@@ -151,8 +160,10 @@ export function ContributeDialog({
                   className={inputClass}
                   value={branch}
                   onChange={(e) => {
-                    setBranch(e.target.value);
+                    const next = e.target.value;
+                    setBranch(next);
                     setSubjectId("");
+                    setExtraBranches((list) => list.filter((k) => k !== next));
                   }}
                 >
                   {BRANCHES.map((b) => (
@@ -196,6 +207,39 @@ export function ContributeDialog({
                 <option value={NEW_SUBJECT}>+ Add a new subject…</option>
               </select>
             </Field>
+            <div className="grid gap-1.5">
+              <span className="text-sm text-muted-foreground">
+                Also applies to other branches (optional)
+              </span>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Other branches">
+                {otherBranches.map((b) => (
+                  <button
+                    key={b.key}
+                    type="button"
+                    className={pillClass(extraBranches.includes(b.key))}
+                    aria-pressed={extraBranches.includes(b.key)}
+                    onClick={() => toggleExtraBranch(b.key)}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+              {year === 1 && (
+                <button
+                  type="button"
+                  className="justify-self-start text-xs text-teal hover:underline"
+                  onClick={() => setExtraBranches(otherBranches.map((b) => b.key))}
+                >
+                  Select All Branches (Common 1st-Year Paper)
+                </button>
+              )}
+              {extraBranches.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Your file is uploaded once and filed under each selected branch, so 1st-year
+                  common papers reach every branch without duplicate uploads.
+                </p>
+              )}
+            </div>
             {options.length === 0 && !isNewSubject && (
               <p className="text-xs text-muted-foreground">
                 No approved subjects for this branch and year yet — pick “+ Add a new subject…” to

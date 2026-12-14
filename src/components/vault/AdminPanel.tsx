@@ -17,7 +17,8 @@ import {
   YEARS,
   adsQuery,
   allSubjectsQuery,
-  approveResource,
+  approvePendingGroup,
+  branchLabel,
   branchesLabel,
   createSubjects,
   deleteResource,
@@ -26,12 +27,13 @@ import {
   emptyDraft,
   formatFileSize,
   getFileUrl,
+  groupPendingRows,
   isImageResource,
   moderatorResourcesQuery,
   pendingPreviewUrl,
   pendingResourcesQuery,
   publishResource,
-  rejectResource,
+  rejectPendingGroup,
   safeUrl,
   setAdsEnabled,
   subjectLabel,
@@ -39,6 +41,7 @@ import {
   updateSubject,
   yearLabel,
   type ModeratorResource,
+  type PendingGroup,
   type PendingResource,
   type ResourceDraft,
   type Subject,
@@ -145,22 +148,20 @@ export function Uploader() {
   const publish = useMutation({
     mutationFn: async () => {
       if (!subjectId) throw new Error("Choose a subject.");
-      // A new subject fans out into one row per ticked branch; each branch gets
-      // its own copy of the upload, so branches never share a subject_id.
+      // A new subject fans out into one row per ticked branch; the file itself
+      // is stored once and shared, so branches never duplicate the upload.
       const ids =
         subjectId === NEW_SUBJECT
           ? (await createSubjects({ name: newName, code: newCode, branches, year })).map(
               (s) => s.id,
             )
           : [subjectId];
-      for (const id of ids) {
-        await publishResource({
-          subjectId: id,
-          draft,
-          file: mode === "pdf" ? file : null,
-          markdown: mode === "text" ? markdown : "",
-        });
-      }
+      await publishResource({
+        subjectIds: ids,
+        draft,
+        file: mode === "pdf" ? file : null,
+        markdown: mode === "text" ? markdown : "",
+      });
       return ids;
     },
     onSuccess: async (ids) => {
@@ -541,12 +542,13 @@ export function Manage() {
 
 /* ---------- Pending submissions (student contributions awaiting review) ---------- */
 
-function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => void }) {
+function PendingRow({ group, onApprove }: { group: PendingGroup; onApprove: () => void }) {
   const refresh = useRefresh();
+  const r = group.primary;
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const reject = useMutation({
-    mutationFn: () => rejectResource(r),
+    mutationFn: () => rejectPendingGroup(group.rows),
     onSuccess: async () => {
       toast.success("Submission rejected.");
       await refresh();
@@ -573,11 +575,18 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
       <div className="grid gap-1.5">
         <div className="flex flex-wrap gap-1.5">
           <Tag tone="gold">Pending</Tag>
-          {r.subjects?.status === "pending" && <Tag tone="teal">New Subject Request</Tag>}
+          {group.rows.some((row) => row.subjects?.status === "pending") && (
+            <Tag tone="teal">New Subject Request</Tag>
+          )}
+          {group.branches.length > 1 && <Tag tone="green">{group.branches.length} branches</Tag>}
           <ResourceBadges r={r} />
         </div>
         <h3 className="font-bold">{r.title}</h3>
         <p className="text-xs text-muted-foreground">{subjectLine(r.subjects)}</p>
+        <p className="text-xs text-muted-foreground">
+          Branches:{" "}
+          {group.branches.length > 0 ? group.branches.map((b) => branchLabel(b)).join(", ") : "—"}
+        </p>
         <p className="text-xs text-muted-foreground">
           By <span className="text-teal">{r.composer_name}</span>
           {contributor && ` · ${contributor}`}
@@ -605,8 +614,9 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
           variant="destructive"
           disabled={reject.isPending}
           onClick={() =>
-            window.confirm(`Reject "${r.title}"? The uploaded file will be removed.`) &&
-            reject.mutate()
+            window.confirm(
+              `Reject "${r.title}"? It will be removed from every branch it was submitted to.`,
+            ) && reject.mutate()
           }
         >
           <X />
@@ -636,13 +646,18 @@ function PendingRow({ r, onApprove }: { r: PendingResource; onApprove: () => voi
   );
 }
 
-function ApproveDialog({ resource, onClose }: { resource: PendingResource; onClose: () => void }) {
+function ApproveDialog({ group, onClose }: { group: PendingGroup; onClose: () => void }) {
   const refresh = useRefresh();
-  const { data: subjects = [] } = useQuery(allSubjectsQuery());
-  const [draft, setDraft] = useState<ResourceDraft>(() => draftFromResource(resource));
-  const [subjectId, setSubjectId] = useState(resource.subject_id);
+  const primary = group.primary;
+  const year = primary.subjects?.year ?? 1;
+  const [draft, setDraft] = useState<ResourceDraft>(() => draftFromResource(primary));
+  const [branches, setBranches] = useState<string[]>(() =>
+    group.branches.length > 0 ? group.branches : [primary.subjects?.branches?.[0] ?? BRANCHES[0].key],
+  );
+  const toggleBranch = (key: string) =>
+    setBranches((list) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]));
   const approve = useMutation({
-    mutationFn: () => approveResource({ resource, subjectId, draft }),
+    mutationFn: () => approvePendingGroup({ rows: group.rows, branches, draft, year }),
     onSuccess: async () => {
       toast.success("Approved and published.");
       await refresh();
@@ -656,7 +671,8 @@ function ApproveDialog({ resource, onClose }: { resource: PendingResource; onClo
         <DialogHeader>
           <DialogTitle>Approve &amp; publish</DialogTitle>
           <DialogDescription>
-            Tweak the details if needed, then publish. The file is moved into the public library.
+            Adjust the details and the branches, then publish. One copy of the file goes live under
+            every selected branch.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -666,24 +682,30 @@ function ApproveDialog({ resource, onClose }: { resource: PendingResource; onClo
             approve.mutate();
           }}
         >
-          <Field label="Subject">
-            <select
-              className={inputClass}
-              value={subjectId}
-              onChange={(e) => setSubjectId(e.target.value)}
-            >
-              {subjects.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {subjectLine(s)}
-                </option>
+          <div className="grid gap-1.5">
+            <span className="text-sm text-muted-foreground">Publish to branches</span>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Publish to branches">
+              {BRANCHES.map((b) => (
+                <button
+                  key={b.key}
+                  type="button"
+                  className={pillClass(branches.includes(b.key))}
+                  aria-pressed={branches.includes(b.key)}
+                  onClick={() => toggleBranch(b.key)}
+                >
+                  {b.label}
+                </button>
               ))}
-            </select>
-          </Field>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Each selected branch gets its own subject entry for the same upload.
+            </p>
+          </div>
           <ResourceFields
             draft={draft}
             onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
           />
-          <Button type="submit" disabled={approve.isPending}>
+          <Button type="submit" disabled={approve.isPending || branches.length === 0}>
             {approve.isPending ? "Publishing…" : "Approve & Publish"}
           </Button>
         </form>
@@ -695,24 +717,25 @@ function ApproveDialog({ resource, onClose }: { resource: PendingResource; onClo
 /** The review queue at the top of /admin: every student upload waiting on a decision. */
 export function Pending() {
   const { data: pending = [] } = useQuery(pendingResourcesQuery());
-  const [approving, setApproving] = useState<PendingResource | null>(null);
+  const groups = groupPendingRows(pending);
+  const [approving, setApproving] = useState<PendingGroup | null>(null);
   return (
     <div className="grid gap-6">
       <section className="grid gap-2">
-        <h2 className="text-lg font-bold">Pending submissions ({pending.length})</h2>
-        {pending.length === 0 ? (
+        <h2 className="text-lg font-bold">Pending submissions ({groups.length})</h2>
+        {groups.length === 0 ? (
           <div className={`${cardClass} p-6 text-center text-sm text-muted-foreground`}>
             Nothing waiting for review. New student uploads land here.
           </div>
         ) : (
           <ul className="grid gap-3 md:grid-cols-2">
-            {pending.map((r) => (
-              <PendingRow key={r.id} r={r} onApprove={() => setApproving(r)} />
+            {groups.map((g) => (
+              <PendingRow key={g.key} group={g} onApprove={() => setApproving(g)} />
             ))}
           </ul>
         )}
       </section>
-      {approving && <ApproveDialog resource={approving} onClose={() => setApproving(null)} />}
+      {approving && <ApproveDialog group={approving} onClose={() => setApproving(null)} />}
     </div>
   );
 }
