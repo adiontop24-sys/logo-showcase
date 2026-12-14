@@ -36,7 +36,27 @@ function bannerDoc(key: string, width: number, height: number): string {
 </body></html>`;
 }
 
-/** Appends a third-party <script> to <body> once, and removes it on unmount. */
+/**
+ * Best-effort sweep of the nodes Adsterra injects straight into <body> (its loader
+ * scripts, ad frames and floating bars). The sponsor <a> React renders is never
+ * touched — it is not in the selector, and only `src` is probed, never `href`.
+ */
+function clearInjectedAds() {
+  if (typeof document === "undefined") return;
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("script, iframe, ins, div, span"))) {
+    const label = `${el.id} ${typeof el.className === "string" ? el.className : ""}`;
+    const src = el.getAttribute("src") ?? "";
+    if (/adsterra/i.test(label) || /bauval\.org|araplhn\.org/i.test(src)) el.remove();
+  }
+}
+
+/** Strictly true only when Supabase says so — stays false while loading, or on error/null. */
+function useAdsEnabled(active = true): boolean {
+  const { data } = useQuery({ ...adsQuery(), enabled: active });
+  return data === true;
+}
+
+/** Appends a third-party <script> to <body> once; on unmount removes it with its leftovers. */
 function useBodyScript(id: string, src: string, attrs: Record<string, string> = {}) {
   useEffect(() => {
     if (document.getElementById(id)) return;
@@ -48,6 +68,8 @@ function useBodyScript(id: string, src: string, attrs: Record<string, string> = 
     document.body.appendChild(script);
     return () => {
       document.getElementById(id)?.remove();
+      // Flipping the /admin switch off clears the tags Adsterra left behind, live — no reload.
+      clearInjectedAds();
     };
   }, [id, src]);
 }
@@ -63,7 +85,7 @@ function NativeAd() {
 
 /** Renders a single banner or native unit; stays null while ads are disabled. */
 export function AdsterraAd({ unit, className }: { unit: AdUnit; className?: string }) {
-  const { data: enabled } = useQuery(adsQuery());
+  const enabled = useAdsEnabled();
   if (!enabled) return null;
   if (unit === "native") {
     return (
@@ -95,14 +117,14 @@ function SocialBarScript() {
 /** Global social bar: only when ads are on, and never on the moderator panel. */
 export function AdsterraSocialBar() {
   const isAdmin = useRouterState({ select: (state) => state.location.pathname.startsWith("/admin") });
-  const { data: enabled } = useQuery({ ...adsQuery(), enabled: !isAdmin });
+  const enabled = useAdsEnabled(!isAdmin);
   if (isAdmin || !enabled) return null;
   return <SocialBarScript />;
 }
 
 /** Subtle sponsor link shown under the download button; never replaces it. */
 export function AdsterraSmartlink({ className }: { className?: string }) {
-  const { data: enabled } = useQuery(adsQuery());
+  const enabled = useAdsEnabled();
   if (!enabled) return null;
   return (
     <a

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import bg from "@/assets/bg-auth.jpg.asset.json";
-import { Manage, Pending, Uploader } from "@/components/vault/AdminPanel";
+import { AdsControl, Manage, Pending, Uploader } from "@/components/vault/AdminPanel";
 import { PageShell } from "@/components/vault/PageShell";
 import { pillClass } from "@/components/vault/ui";
 import { Button } from "@/components/ui/button";
@@ -115,6 +115,7 @@ function Panel({ email }: { email: string | null }) {
           Sign Out
         </Button>
       </div>
+      <AdsControl />
       <nav aria-label="Moderator sections" className="-mx-4 flex gap-2 overflow-x-auto px-4">
         {TABS.map((t) => (
           <Link key={t.key} to="/admin" search={{ tab: t.key }} className={`${pillClass(tab === t.key)} gap-1.5`}>

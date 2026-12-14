@@ -53,6 +53,57 @@ function subjectLine(s: Pick<Subject, "name" | "branches" | "year"> | null) {
   return s ? subjectLabel(s) : "Unknown subject";
 }
 
+/* ---------- Monetization & Ads Control ---------- */
+
+/** Master switch for every Adsterra unit; off at launch until a moderator flips it on. */
+export function AdsControl() {
+  const refresh = useRefresh();
+  const { data: ads = false } = useQuery(adsQuery());
+  const act = useMutation({
+    mutationFn: (enabled: boolean) => setAdsEnabled(enabled),
+    onSuccess: (_data, enabled) => {
+      refresh();
+      toast.success(
+        enabled ? "Ads are live — all 5 Adsterra units are active." : "Ads stopped — the site is 100% ad-free.",
+      );
+    },
+    onError: (e) => toast.error(errText(e)),
+  });
+
+  return (
+    <section
+      aria-label="Monetization and ads control"
+      className={`${cardClass} grid gap-3 border-primary/40 bg-gradient-to-br from-primary/10 to-transparent p-4`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-display text-lg font-extrabold text-primary">Monetization &amp; Ads Control</h2>
+        <span
+          role="status"
+          className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${
+            ads ? "bg-teal/20 text-teal" : "bg-secondary text-muted-foreground"
+          }`}
+        >
+          {ads ? "LIVE — All 5 Adsterra units active" : "PAUSED — Site is 100% ad-free"}
+        </span>
+      </div>
+      <label className="flex items-center justify-between gap-3">
+        <span>
+          <span className="block font-semibold">{ads ? "Stop All Ads" : "Enable All Ads"}</span>
+          <span className="block text-xs text-muted-foreground">
+            Master switch for all 5 Adsterra units — banners, native, social bar and the sponsor link. Off by default.
+          </span>
+        </span>
+        <Switch
+          checked={ads}
+          disabled={act.isPending}
+          aria-label="Master ads switch"
+          onCheckedChange={(v) => act.mutate(v)}
+        />
+      </label>
+    </section>
+  );
+}
+
 /* ---------- Fast-Publish Uploader ---------- */
 
 export function Uploader() {
@@ -348,7 +399,6 @@ function ResourceRow({ r }: { r: ModeratorResource }) {
 
 export function Manage() {
   const refresh = useRefresh();
-  const { data: ads = false } = useQuery(adsQuery());
   const { data: subjects = [] } = useQuery(allSubjectsQuery());
   const { data: resources = [] } = useQuery(moderatorResourcesQuery());
   const [filter, setFilter] = useState("");
@@ -361,14 +411,6 @@ export function Manage() {
 
   return (
     <div className="grid gap-6">
-      <label className={`${cardClass} flex items-center justify-between gap-3 p-4`}>
-        <span>
-          <span className="block font-semibold">Show sponsor slots</span>
-          <span className="block text-xs text-muted-foreground">A 320 × 50 strip on phones and a 300 × 250 box on larger screens.</span>
-        </span>
-        <Switch checked={ads} disabled={act.isPending} onCheckedChange={(v) => act.mutate(() => setAdsEnabled(v))} />
-      </label>
-
       <section className="grid gap-2">
         <h2 className="text-lg font-bold">Subjects</h2>
         <ul className="grid gap-2">
