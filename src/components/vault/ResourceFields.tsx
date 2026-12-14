@@ -137,7 +137,7 @@ export function ResourceFields({
             onChange={(e) => onChange({ composer_branch: e.target.value })}
           >
             <option value="">—</option>
-            {BRANCHES.filter((b) => b.key !== "common").map((b) => (
+            {BRANCHES.map((b) => (
               <option key={b.key}>{b.label}</option>
             ))}
             {draft.composer_branch && !BRANCHES.some((b) => b.label === draft.composer_branch) && (

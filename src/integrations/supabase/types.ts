@@ -124,6 +124,7 @@ export type Database = {
       subjects: {
         Row: {
           branch: string
+          branches: string[]
           code: string
           created_at: string
           id: string
@@ -134,7 +135,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
-          branch: string
+          branch?: string
+          branches?: string[]
           code?: string
           created_at?: string
           id?: string
@@ -145,6 +147,7 @@ export type Database = {
         }
         Update: {
           branch?: string
+          branches?: string[]
           code?: string
           created_at?: string
           id?: string

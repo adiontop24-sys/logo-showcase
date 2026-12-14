@@ -18,7 +18,7 @@ import {
   ASSIGNMENT_LABELS,
   PYQ_YEARS,
   RESOURCE_TYPES,
-  branchLabel,
+  branchesLabel,
   isResourceType,
   subjectHubQuery,
   yearLabel,
@@ -92,8 +92,7 @@ function SubjectHub() {
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             {subject.code && <span>{subject.code}</span>}
             <span>
-              {branchLabel(subject.branch)}
-              {subject.branch !== "common" && ` · ${yearLabel(subject.year)}`}
+              {branchesLabel(subject.branches)} · {yearLabel(subject.year)}
             </span>
             {subject.upcoming_exam && <Tag tone="gold">🔥 Upcoming Exam</Tag>}
           </p>

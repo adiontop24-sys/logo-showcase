@@ -12,7 +12,8 @@ import {
   adsQuery,
   allSubjectsQuery,
   approveResource,
-  branchLabel,
+  addSubjectBranches,
+  branchesLabel,
   createSubject,
   deleteResource,
   deleteSubject,
@@ -34,7 +35,7 @@ import {
 
 import { ResourceBadges } from "./ResourceCard";
 import { ResourceFields } from "./ResourceFields";
-import { Field, Tag, cardClass, inputClass } from "./ui";
+import { Field, Tag, cardClass, inputClass, pillClass } from "./ui";
 
 const NEW_SUBJECT = "__new";
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
@@ -44,8 +45,8 @@ function useRefresh() {
   return () => queryClient.invalidateQueries();
 }
 
-function subjectLine(s: Pick<Subject, "name" | "branch" | "year"> | null) {
-  return s ? `${s.name} — ${branchLabel(s.branch)}${s.branch === "common" ? "" : `, ${yearLabel(s.year)}`}` : "Unknown subject";
+function subjectLine(s: Pick<Subject, "name" | "branches" | "year"> | null) {
+  return s ? `${s.name} — ${branchesLabel(s.branches)}, ${yearLabel(s.year)}` : "Unknown subject";
 }
 
 /* ---------- Fast-Publish Uploader ---------- */
@@ -53,7 +54,7 @@ function subjectLine(s: Pick<Subject, "name" | "branch" | "year"> | null) {
 export function Uploader() {
   const refresh = useRefresh();
   const { data: subjects = [] } = useQuery(allSubjectsQuery());
-  const [branch, setBranch] = useState("common");
+  const [branches, setBranches] = useState<string[]>(["cse"]);
   const [year, setYear] = useState(1);
   const [subjectId, setSubjectId] = useState("");
   const [newName, setNewName] = useState("");
@@ -64,15 +65,21 @@ export function Uploader() {
   const [fileKey, setFileKey] = useState(0);
   const [markdown, setMarkdown] = useState("");
 
-  const effectiveYear = branch === "common" ? 1 : year;
-  const options = subjects.filter((s) => s.branch === branch && s.year === effectiveYear);
+  const options = subjects.filter((s) => s.year === year && s.branches.some((b) => branches.includes(b)));
+  const toggleBranch = (key: string, on: boolean) => {
+    setBranches((list) => (on ? [...list, key] : list.filter((b) => b !== key)));
+    setSubjectId("");
+  };
 
   const publish = useMutation({
     mutationFn: async () => {
       let id = subjectId;
       if (!id) throw new Error("Choose a subject.");
       if (id === NEW_SUBJECT) {
-        id = (await createSubject({ name: newName, code: newCode, branch, year: effectiveYear })).id;
+        id = (await createSubject({ name: newName, code: newCode, branches, year })).id;
+      } else {
+        const subject = subjects.find((s) => s.id === id);
+        if (subject) await addSubjectBranches(subject, branches);
       }
       await publishResource({
         subjectId: id,
@@ -104,28 +111,33 @@ export function Uploader() {
         publish.mutate();
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Branch">
-          <select
-            className={inputClass}
-            value={branch}
-            onChange={(e) => {
-              setBranch(e.target.value);
-              setSubjectId("");
-            }}
-          >
-            {BRANCHES.map((b) => (
-              <option key={b.key} value={b.key}>
+      <fieldset className="grid gap-2">
+        <legend className="mb-1.5 text-sm text-muted-foreground">Branches (tick every branch that shares this subject)</legend>
+        <div className="flex flex-wrap gap-2">
+          {BRANCHES.map((b) => {
+            const on = branches.includes(b.key);
+            return (
+              <label key={b.key} className={`${pillClass(on)} cursor-pointer gap-2`}>
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-current"
+                  checked={on}
+                  onChange={(e) => toggleBranch(b.key, e.target.checked)}
+                />
                 {b.label}
-              </option>
-            ))}
-          </select>
-        </Field>
+              </label>
+            );
+          })}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          The subject and what you publish will be listed under every ticked branch.
+        </p>
+      </fieldset>
+      <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Year">
           <select
             className={inputClass}
-            value={effectiveYear}
-            disabled={branch === "common"}
+            value={year}
             onChange={(e) => {
               setYear(Number(e.target.value));
               setSubjectId("");
@@ -391,7 +403,7 @@ export function Manage() {
               <div className="min-w-0">
                 <p className="truncate font-semibold">{s.name}</p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {[s.code, branchLabel(s.branch), s.branch === "common" ? "" : yearLabel(s.year)].filter(Boolean).join(" · ")}
+                  {[s.code, branchesLabel(s.branches), yearLabel(s.year)].filter(Boolean).join(" · ")}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">

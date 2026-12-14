@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  BRANCHES,
   aggregateContributors,
   buildGuestRow,
   emptyDraft,
@@ -69,8 +70,21 @@ describe("resource details", () => {
 });
 
 describe("explorer", () => {
-  it("opens on 1st Year Common by default", () => {
-    expect(resolveExplore({})).toEqual({ branch: "common", year: 1 });
+  it("opens on CSE, 1st Year by default", () => {
+    expect(resolveExplore({})).toEqual({ branch: "cse", year: 1 });
+  });
+  it("has no 1st Year Common branch", () => {
+    expect(BRANCHES.map((b) => b.label)).toEqual([
+      "CSE",
+      "CSE (AI & ML)",
+      "ECE",
+      "EE",
+      "Mechanical",
+      "Manufacturing",
+      "Civil",
+      "Biotechnology",
+    ]);
+    expect(resolveExplore({ branch: "common" })).toEqual({ branch: "cse", year: 1 });
   });
 });
 

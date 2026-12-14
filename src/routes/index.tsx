@@ -84,8 +84,7 @@ function Explore() {
       <section aria-label="Branch" className="-mx-4 overflow-x-auto px-4 pb-1">
         <div className="flex gap-2 sm:flex-wrap sm:justify-center">
           {BRANCHES.map((b) => (
-            <Link key={b.key} to="/" search={b.key === "common" ? {} : { branch: b.key }} className={pillClass(b.key === branch)}>
-              {b.key === "common" && "⭐ "}
+            <Link key={b.key} to="/" search={{ branch: b.key, year }} className={pillClass(b.key === branch)}>
               {b.label}
             </Link>
           ))}
@@ -93,21 +92,11 @@ function Explore() {
       </section>
 
       <section aria-label="Year" className="mt-3 flex flex-wrap justify-center gap-2">
-        {YEARS.map((y) =>
-          branch === "common" ? (
-            <span
-              key={y.value}
-              aria-disabled={y.value !== 1}
-              className={`${pillClass(y.value === 1)} ${y.value === 1 ? "" : "opacity-40"}`}
-            >
-              {y.label}
-            </span>
-          ) : (
-            <Link key={y.value} to="/" search={{ branch, year: y.value }} className={pillClass(y.value === year)}>
-              {y.label}
-            </Link>
-          ),
-        )}
+        {YEARS.map((y) => (
+          <Link key={y.value} to="/" search={{ branch, year: y.value }} className={pillClass(y.value === year)}>
+            {y.label}
+          </Link>
+        ))}
       </section>
 
       <div className="mx-auto mt-5 max-w-xl">
@@ -125,21 +114,13 @@ function Explore() {
       </div>
 
       <h2 className="mt-6 mb-3 text-lg font-bold">
-        {branchLabel(branch)}
-        {branch !== "common" && ` · ${yearLabel(year)}`}
+        {branchLabel(branch)} · {yearLabel(year)}
       </h2>
 
       {shown.length === 0 ? (
         <div className={`${cardClass} p-8 text-center text-sm text-muted-foreground`}>
           {q ? (
             "No subject matches your search."
-          ) : branch !== "common" && year === 1 ? (
-            <>
-              1st year subjects are shared by all branches.{" "}
-              <Link to="/" className="text-teal hover:underline">
-                Open 1st Year Common
-              </Link>
-            </>
           ) : (
             "Nothing here yet. Use Submit to share the first notes or papers for this branch and year."
           )}

@@ -1,49 +1,24 @@
 import { Link } from "@tanstack/react-router";
 import { Download, Eye, ExternalLink, Share2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { contributorKey, getFileUrl, safeUrl, whatsappShareUrl, type Resource } from "@/lib/vaultStore";
+import {
+  contributorKey,
+  prepareDownload,
+  safeUrl,
+  whatsappShareUrl,
+  type Resource,
+} from "@/lib/vaultStore";
+
+import { AdGateModal, type GateSource } from "./AdGateModal";
+import { Markdown } from "./Markdown";
+
+export { Markdown };
 
 import { Tag, cardClass } from "./ui";
-
-export function Markdown({ children }: { children: string }) {
-  return (
-    <div className="vault-md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
-    </div>
-  );
-}
-
-function escapeHtml(text: string) {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
-
-/** Opens the browser's print dialog for one sheet, so it can be printed or saved as a PDF. */
-function printSheet(title: string, credit: string, html: string) {
-  const frame = document.createElement("iframe");
-  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
-  document.body.appendChild(frame);
-  const doc = frame.contentDocument;
-  if (!doc) return;
-  doc.open();
-  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
-    body{font:13px/1.5 system-ui,sans-serif;color:#111;margin:18mm}
-    h1{font-size:20px;margin:0 0 2px} h2{font-size:15px;margin:14px 0 4px}
-    .credit{color:#555;font-size:11px;margin-bottom:12px}
-    table{border-collapse:collapse;margin:8px 0} th,td{border:1px solid #999;padding:3px 8px;text-align:left}
-    pre{background:#f3f3f3;padding:8px;border-radius:4px;white-space:pre-wrap} code{font-size:12px}
-    ul,ol{padding-left:20px}
-  </style></head><body><h1>${escapeHtml(title)}</h1><div class="credit">${escapeHtml(credit)}</div>${html}</body></html>`);
-  doc.close();
-  frame.contentWindow?.focus();
-  frame.contentWindow?.print();
-  window.setTimeout(() => frame.remove(), 60_000);
-}
 
 export function shareOnWhatsApp(text: string, path: string) {
   window.open(whatsappShareUrl(`${text} ${window.location.origin}${path}`), "_blank", "noopener");
@@ -96,40 +71,33 @@ export function ResourceActions({
   hideView?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [gateOpen, setGateOpen] = useState(false);
   const [fileUrl, setFileUrl] = useState<string | null>(null);
-  const [printing, setPrinting] = useState(false);
-  const printRef = useRef<HTMLDivElement>(null);
   const link = safeUrl(r.external_url);
-  const credit = `Composed by ${r.composer_name} · GBP Vault`;
+  const fullTitle = `${subject.name} — ${r.title}`;
+  const fileName = `${subject.name} - ${r.title}`;
 
-  useEffect(() => {
-    if (!printing) return;
-    if (printRef.current) printSheet(`${subject.name} — ${r.title}`, credit, printRef.current.innerHTML);
-    setPrinting(false);
-  }, [printing, subject.name, r.title, credit]);
+  // Free the in-memory copy of a viewed PDF when the card goes away.
+  useEffect(() => () => void (fileUrl?.startsWith("blob:") && URL.revokeObjectURL(fileUrl)), [fileUrl]);
 
   const view = async () => {
     setOpen(true);
     if (r.file_path && !fileUrl) {
       try {
-        setFileUrl(await getFileUrl(r));
+        const file = await prepareDownload(r, fileName);
+        setFileUrl(file.blob ? URL.createObjectURL(file.blob) : file.url);
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Could not open the file.");
       }
     }
   };
 
-  const download = async () => {
-    if (r.file_path) {
-      try {
-        window.location.assign(await getFileUrl(r, `${subject.name} - ${r.title}.pdf`));
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Could not download the file.");
-      }
-    } else if (r.content_md) {
-      setPrinting(true);
-    }
-  };
+  const source: GateSource | null = r.file_path
+    ? { kind: "file", load: () => prepareDownload(r, fileName) }
+    : r.content_md
+      ? { kind: "sheet", markdown: r.content_md, credit: `Composed by ${r.composer_name} · GBP Vault` }
+      : null;
+  const download = () => setGateOpen(true);
 
   return (
     <>
@@ -165,10 +133,8 @@ export function ResourceActions({
         </Button>
       </div>
 
-      {printing && r.content_md && (
-        <div ref={printRef} hidden>
-          <Markdown>{r.content_md}</Markdown>
-        </div>
+      {source && (
+        <AdGateModal open={gateOpen} onOpenChange={setGateOpen} title={fullTitle} fileName={fileName} source={source} />
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>

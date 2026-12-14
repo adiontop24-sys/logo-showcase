@@ -9,7 +9,7 @@ import {
   RESOURCE_TYPES,
   YEARS,
   allSubjectsQuery,
-  branchLabel,
+  branchesLabel,
   guestSubmissionSchema,
   submitGuestResource,
   yearLabel,
@@ -79,7 +79,7 @@ export function SubmitDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             <Field label="Your branch">
               <select className={inputClass} value={form.branch} onChange={(e) => set({ branch: e.target.value })}>
                 <option value="">Choose…</option>
-                {BRANCHES.filter((b) => b.key !== "common").map((b) => (
+                {BRANCHES.map((b) => (
                   <option key={b.key} value={b.label}>
                     {b.label}
                   </option>
@@ -111,7 +111,7 @@ export function SubmitDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               <option value="">Choose…</option>
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} — {branchLabel(s.branch)}, {yearLabel(s.year)}
+                  {s.name} — {branchesLabel(s.branches)}, {yearLabel(s.year)}
                 </option>
               ))}
             </select>

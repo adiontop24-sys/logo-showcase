@@ -5,6 +5,7 @@ import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 
+import { safeFileName, type PreparedFile } from "./vaultDownloads";
 import { canOpenPublicly } from "./vaultFiles";
 import { createSubmissionUpload, getPublishedFileUrl } from "./vaultFiles.functions";
 
@@ -14,7 +15,6 @@ export type Resource = Tables["resources"]["Row"];
 export type ResourceType = Database["public"]["Enums"]["resource_type"];
 
 export const BRANCHES = [
-  { key: "common", label: "1st Year Common" },
   { key: "cse", label: "CSE" },
   { key: "cse-aiml", label: "CSE (AI & ML)" },
   { key: "ece", label: "ECE" },
@@ -50,6 +50,12 @@ export function branchLabel(key: string): string {
   return BRANCHES.find((b) => b.key === key)?.label ?? key;
 }
 
+/** "CSE, ECE" for a subject shared by several branches, in the pills' order. */
+export function branchesLabel(keys: string[]): string {
+  const known = BRANCHES.filter((b) => keys.includes(b.key)).map((b) => b.label);
+  return known.length > 0 ? known.join(", ") : keys.join(", ");
+}
+
 export function yearLabel(year: number): string {
   return YEARS.find((y) => y.value === year)?.label ?? `Year ${year}`;
 }
@@ -58,11 +64,13 @@ export function isResourceType(value: unknown): value is ResourceType {
   return RESOURCE_TYPES.some((t) => t.key === value);
 }
 
-/** Which branch and year the explorer shows: common is always 1st year, other branches open on 2nd. */
+export const DEFAULT_BRANCH = "cse";
+export const DEFAULT_YEAR = 1;
+
+/** Which branch and year the explorer shows: CSE, 1st Year unless the link says otherwise. */
 export function resolveExplore(search: { branch?: string; year?: number }) {
-  const branch = BRANCHES.some((b) => b.key === search.branch) ? (search.branch ?? "common") : "common";
-  if (branch === "common") return { branch, year: 1 };
-  const year = YEARS.some((y) => y.value === search.year) ? (search.year ?? 2) : 2;
+  const branch = BRANCHES.some((b) => b.key === search.branch) ? (search.branch ?? DEFAULT_BRANCH) : DEFAULT_BRANCH;
+  const year = YEARS.some((y) => y.value === search.year) ? (search.year ?? DEFAULT_YEAR) : DEFAULT_YEAR;
   return { branch, year };
 }
 
@@ -242,7 +250,7 @@ export async function fetchSubjects(branch: string, year: number): Promise<Subje
   const { data: subjects, error } = await supabase
     .from("subjects")
     .select("*")
-    .eq("branch", branch)
+    .contains("branches", [branch])
     .eq("year", year)
     .order("name");
   fail(error);
@@ -353,6 +361,22 @@ export async function getFileUrl(
   return data.signedUrl;
 }
 
+/** Fetches a stored PDF for the final download click; falls back to a download link if the bytes can't be read. */
+export async function prepareDownload(
+  r: Pick<Resource, "id" | "status" | "file_bucket" | "file_path">,
+  fileName: string,
+): Promise<PreparedFile> {
+  const url = await getFileUrl(r, `${safeFileName(fileName)}.pdf`);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(String(res.status));
+    const bytes = await res.blob();
+    return { blob: new Blob([bytes], { type: "application/pdf" }) };
+  } catch {
+    return { url };
+  }
+}
+
 /* ---------- Guest submissions (no sign-in, always pending) ---------- */
 
 export const guestSubmissionSchema = z.object({
@@ -417,7 +441,7 @@ export async function submitGuestResource(raw: GuestSubmission, file: File | nul
 export async function fetchResourcesByStatus(status: "pending" | "approved") {
   const { data, error } = await supabase
     .from("resources")
-    .select("*, subjects(slug, name, branch, year)")
+    .select("*, subjects(slug, name, branches, year)")
     .eq("status", status)
     .order("created_at", { ascending: false })
     .limit(2000);
@@ -429,12 +453,19 @@ export type ModeratorResource = Awaited<ReturnType<typeof fetchResourcesByStatus
 export const moderatorResourcesQuery = (status: "pending" | "approved") =>
   queryOptions({ queryKey: ["moderator", "resources", status], queryFn: () => fetchResourcesByStatus(status) });
 
-export async function createSubject(input: { name: string; code: string; branch: string; year: number }): Promise<Subject> {
+/** Only known branch keys, without repeats. */
+export function cleanBranches(keys: string[]): string[] {
+  return BRANCHES.map((b) => b.key as string).filter((k) => keys.includes(k));
+}
+
+export async function createSubject(input: { name: string; code: string; branches: string[]; year: number }): Promise<Subject> {
   const name = input.name.trim();
   if (!name) throw new Error("Enter the subject name.");
-  const row = { name, code: input.code.trim(), branch: input.branch, year: input.year };
+  const branches = cleanBranches(input.branches);
+  if (branches.length === 0) throw new Error("Tick at least one branch.");
+  const row = { name, code: input.code.trim(), branches, year: input.year };
   const base = slugify(name);
-  for (const slug of [base, `${base}-${input.branch}`, `${base}-${input.branch}-${input.year}`]) {
+  for (const slug of [base, `${base}-${branches[0]}`, `${base}-${branches[0]}-${input.year}`]) {
     const { data, error } = await supabase.from("subjects").insert({ ...row, slug }).select().single();
     if (data) return data;
     if (error?.code !== "23505") throw new Error(error?.message ?? "Could not add the subject.");
@@ -445,6 +476,13 @@ export async function createSubject(input: { name: string; code: string; branch:
 export async function updateSubject(id: string, patch: Tables["subjects"]["Update"]): Promise<void> {
   const { error } = await supabase.from("subjects").update(patch).eq("id", id);
   fail(error);
+}
+
+/** Lists an existing subject under more branches; never removes one. */
+export async function addSubjectBranches(subject: Pick<Subject, "id" | "branches">, keys: string[]): Promise<void> {
+  const merged = cleanBranches([...subject.branches, ...keys]);
+  if (merged.length === subject.branches.length) return;
+  await updateSubject(subject.id, { branches: merged });
 }
 
 export async function deleteSubject(id: string): Promise<void> {
