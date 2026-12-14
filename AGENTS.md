@@ -28,3 +28,12 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- All reads and writes of subjects, resources, files and settings go through `src/lib/vaultStore.ts`; routes and components never call the backend client for data directly. Why: one place holds the access and validation rules.
+- Data access runs in the browser/SSR with the publishable client and is enforced by row-level security, not by server functions. Why: students are anonymous and moderators are checked by `has_role` in policies.
+- Moderator access = `admin` row in `user_roles`, granted by a trigger when a confirmed account's email is in `moderator_allowlist`. Add moderators by inserting into that table. Why: no client-side role checks or hardcoded emails in code.
+- PDFs live in private buckets (`resources` readable by anyone, `submissions` by moderators only) and are opened through short-lived signed URLs. Why: the workspace blocks public buckets.
+- Guest submissions must insert `status = 'pending'` without `.select()`; approval copies the PDF from `submissions` to `resources`. Why: guests cannot read pending rows or the inbox bucket.
+- App images are CDN pointers in `src/assets/*.asset.json`; components use semantic tokens from `src/styles.css` (gold = `primary`, cyan-teal = `teal`). Why: keeps the repo light and the palette in one file.
